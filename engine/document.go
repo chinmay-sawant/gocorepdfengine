@@ -19,10 +19,10 @@ import (
 
 // PageContent is one page stream plus font/image resource labels used on that page.
 type PageContent struct {
-	Stream         []byte
-	FontRes        map[string]string // logical font name -> /F1 label
-	UsedFonts      map[string]bool
-	ImageXObjects  map[string]*image.Image // XObject name -> image data
+	Stream        []byte
+	FontRes       map[string]string // logical font name -> /F1 label
+	UsedFonts     map[string]bool
+	ImageXObjects map[string]*image.Image // XObject name -> image data
 }
 
 // DocumentConfig drives multi-page generation from pre-built content streams
@@ -38,6 +38,7 @@ type DocumentConfig struct {
 	Pages         []PageContent
 	UsedText      string // characters for PDF/A subsetting
 	FooterText    string
+	FontRegistry  *font.Registry
 }
 
 // GenerateDocument assembles a multi-page PDF 2.0 document, optionally PDF/A-4 + PDF/UA-2.
@@ -99,7 +100,7 @@ func GenerateDocument(cfg DocumentConfig) ([]byte, error) {
 	// rewrite is not needed if layout already used F1 for first font.
 	type fontChain struct {
 		fontRef, cidFontID, descriptorID, fontFile2ID, toUnicodeID, cidToGIDMapID doc.ObjectID
-		resourceLabel                                                              string
+		resourceLabel                                                             string
 	}
 	// Single shared font for v1 multi-page path (layout uses Helvetica → F1).
 	var shared fontChain
@@ -208,7 +209,12 @@ func GenerateDocument(cfg DocumentConfig) ([]byte, error) {
 
 	// === Font ===
 	if isA4 {
-		reg := font.NewRegistry()
+		reg := cfg.FontRegistry
+		if reg != nil {
+			reg.ResetAllUsed()
+		} else {
+			reg = font.NewRegistry()
+		}
 		loadedFont, err := reg.RegisterStandardFont("Helvetica", "")
 		if err != nil {
 			loadedFont, err = font.LoadFromPath("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
@@ -225,7 +231,10 @@ func GenerateDocument(cfg DocumentConfig) ([]byte, error) {
 				loadedFont.AddChar(r)
 			}
 			libName := loadedFont.Name
-			compressed := compressData(loadedFont.RawData)
+			if len(loadedFont.CompressedRaw) == 0 {
+				loadedFont.CompressedRaw = compressData(loadedFont.RawData)
+			}
+			compressed := loadedFont.CompressedRaw
 			d.AddObjectAt(shared.fontFile2ID, &write.Stream{
 				Dict: map[string]interface{}{"/Length": len(compressed), "/Filter": "/FlateDecode"},
 				Data: compressed,
@@ -249,7 +258,7 @@ func GenerateDocument(cfg DocumentConfig) ([]byte, error) {
 			fake := &font.Font{
 				Name: "LiberationSans-Regular", Flags: 32,
 				FontBBox: [4]int16{-1000, -1000, 1000, 1000},
-				Ascent: 1000, Descent: -200, CapHeight: 700, StemV: 80, XHeight: 500,
+				Ascent:   1000, Descent: -200, CapHeight: 700, StemV: 80, XHeight: 500,
 			}
 			d.AddObjectAt(shared.fontFile2ID, &write.Stream{Dict: map[string]interface{}{"/Length": 0}, Data: []byte{}})
 			tuData := []byte("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")

@@ -12,16 +12,16 @@ import (
 )
 
 type Image struct {
-	Width, Height      int
-	ColorSpace         string
-	BitsPerComponent   int
-	Data               []byte
-	Filter             string
+	Width, Height    int
+	ColorSpace       string
+	BitsPerComponent int
+	Data             []byte
+	Filter           string
 }
 
 var (
-	cache   map[string]*Image
-	cacheMu sync.Mutex
+	cache     map[string]*Image
+	cacheMu   sync.Mutex
 	cacheOnce sync.Once
 )
 
@@ -166,7 +166,10 @@ func NewFromPNG(data []byte) (*Image, error) {
 			}
 		}
 		var compressed bytes.Buffer
-		zw := zlib.NewWriter(&compressed)
+		zw, err := zlib.NewWriterLevel(&compressed, zlib.BestSpeed)
+		if err != nil {
+			zw = zlib.NewWriter(&compressed)
+		}
 		if _, err := zw.Write(rawRGB); err != nil {
 			return nil, err
 		}

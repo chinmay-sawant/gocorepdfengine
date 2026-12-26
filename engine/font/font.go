@@ -6,27 +6,29 @@ import (
 )
 
 type Font struct {
-	Name        string
-	Family      string
-	Style       string
-	IsSerif     bool
-	IsMono      bool
-	UnitsPerEm  uint16
-	Ascent      int16
-	Descent     int16
-	CapHeight   int16
-	FontBBox    [4]int16
-	ItalicAngle float64
-	StemV       int16
-	XHeight     int16
-	Flags       uint32
-	Glyphs      map[rune]*Glyph
-	RawData     []byte
-	SubsetData  []byte
-	SubGIDMap   map[uint16]uint16
+	Name          string
+	Family        string
+	Style         string
+	IsSerif       bool
+	IsMono        bool
+	UnitsPerEm    uint16
+	Ascent        int16
+	Descent       int16
+	CapHeight     int16
+	FontBBox      [4]int16
+	ItalicAngle   float64
+	StemV         int16
+	XHeight       int16
+	Flags         uint32
+	Glyphs        map[rune]*Glyph
+	RawData       []byte
+	CompressedRaw []byte
+	SubsetData    []byte
+	SubGIDMap     map[uint16]uint16
 
 	cmap         map[rune]uint16
 	glyphMetrics map[uint16]*Glyph
+	subsetKey    string
 }
 
 type Glyph struct {

@@ -10,6 +10,7 @@ import (
 	"github.com/chinmay/gocorepdfengine/engine"
 	"github.com/chinmay/gocorepdfengine/engine/color"
 	"github.com/chinmay/gocorepdfengine/engine/doc"
+	fontpkg "github.com/chinmay/gocorepdfengine/engine/font"
 	"github.com/chinmay/gocorepdfengine/engine/image"
 	"github.com/chinmay/gocorepdfengine/engine/layout"
 	"github.com/chinmay/gocorepdfengine/engine/model"
@@ -28,6 +29,7 @@ const (
 // Options controls compliance mode for rendering.
 type Options struct {
 	Compliant bool // PDF/A-4 + PDF/UA-2 when true
+	Registry  *fontpkg.Registry
 }
 
 // PDF builds a full PDF for the given contract note via layout + engine.GenerateDocument.
@@ -100,17 +102,18 @@ func PDF(note *model.ContractNote, opts Options) ([]byte, error) {
 	used.WriteString("Page 000 of 000")
 
 	return engine.GenerateDocument(engine.DocumentConfig{
-		Width:      pageW,
-		Height:     pageH,
-		Mode:       mode,
-		Title:      title,
-		Author:     author,
-		Subject:    subject,
-		Creator:    "gocorepdfengine",
-		Lang:       "en-US",
-		Pages:      pages,
-		UsedText:   used.String(),
-		FooterText: footerText,
+		Width:        pageW,
+		Height:       pageH,
+		Mode:         mode,
+		Title:        title,
+		Author:       author,
+		Subject:      subject,
+		Creator:      "gocorepdfengine",
+		Lang:         "en-US",
+		Pages:        pages,
+		UsedText:     used.String(),
+		FooterText:   footerText,
+		FontRegistry: opts.Registry,
 	})
 }
 
