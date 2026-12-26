@@ -1,0 +1,163 @@
+namespace corepdf
+
+pub fn ref_str(id: u64) -> str {
+    "${id} 0 R"
+}
+
+pub fn fmt_num(x: f64) -> str {
+    let hundred: f64 = 100.0
+    let half: f64 = 0.5
+    let scaled: i64 = if x >= 0.0 {
+        (x * hundred + half).to_i64()
+    } else {
+        (x * hundred - half).to_i64()
+    }
+    if scaled == 0 {
+        return "0".clone()
+    }
+    let neg = scaled < 0
+    let mag: i64 = if neg { 0 - scaled } else { scaled }
+    let int_part: i64 = mag / 100
+    let frac: i64 = mag % 100
+    let sign = if neg { "-".clone() } else { "".clone() }
+    if frac == 0 {
+        return "${sign}${int_part}"
+    } else if frac % 10 == 0 {
+        let tenth: i64 = frac / 10
+        return "${sign}${int_part}.${tenth}"
+    } else if frac < 10 {
+        return "${sign}${int_part}.0${frac}"
+    } else {
+        return "${sign}${int_part}.${frac}"
+    }
+}
+
+priv fn w_octal_str(cp: u64) -> str {
+    let digits = "01234567".clone()
+    let rev = "".clone()
+    let x: u64 = cp
+    if x == 0 {
+        rev.push_byte(digits.byte(0))
+    } else {
+        let y: u64 = x
+        while y > 0 {
+            let d: u64 = y % 8
+            rev.push_byte(digits.byte(d))
+            y = y / 8
+        }
+    }
+    let out = "".clone()
+    let pad: u64 = if rev.len() >= 3 { 0 } else { 3 - rev.len() }
+    for _i in 0..pad {
+        out.push("0")
+    }
+    let i: u64 = rev.len()
+    while i > 0 {
+        i = i - 1
+        out.push_byte(rev.byte(i))
+    }
+    out
+}
+
+pub fn pdf_string(s: str) -> str {
+    let out = "(".clone()
+    for c in s.chars() {
+        let cp: u64 = c.to_u64()
+        if cp == 40 {
+            out.push("\\(")
+        } else if cp == 41 {
+            out.push("\\)")
+        } else if cp == 92 {
+            out.push("\\\\")
+        } else if cp == 10 {
+            out.push("\\n")
+        } else if cp == 13 {
+            out.push("\\r")
+        } else if cp == 9 {
+            out.push("\\t")
+        } else if cp < 32 || cp >= 128 {
+            out.push("\\")
+            let oct = w_octal_str(cp)
+            out.push(oct.clone())
+        } else {
+            out.push_byte(cp.to_u8())
+        }
+    }
+    out.push(")")
+    out
+}
+
+priv fn w_hex_digit_byte(n: u64) -> u8 {
+    if n < 10 {
+        (48 + n).to_u8()
+    } else {
+        (87 + n).to_u8()
+    }
+}
+
+pub fn hex_string(data: Vec<u8>) -> str {
+    let out = "<".clone()
+    for b in data {
+        let v: u64 = b.to_u64()
+        let hi: u64 = v / 16
+        let lo: u64 = v % 16
+        out.push_byte(w_hex_digit_byte(hi))
+        out.push_byte(w_hex_digit_byte(lo))
+    }
+    out.push(">")
+    out
+}
+
+priv fn w_pad10(v: u64) -> str {
+    let dec = "${v}".clone()
+    let out = "".clone()
+    let i: u64 = dec.len()
+    while i < 10 {
+        out.push("0")
+        i = i + 1
+    }
+    out.push(dec.clone())
+    out
+}
+
+test "write_fmt_num" {
+    assert fmt_num(100.0) == "100"
+    assert fmt_num(595.28) == "595.28"
+    assert fmt_num(0.5) == "0.5"
+    assert fmt_num(3.3333) == "3.33"
+    let neg_zero: f64 = -0.0
+    assert fmt_num(neg_zero) == "0"
+    assert fmt_num(0.05) == "0.05"
+    assert fmt_num(10.5) == "10.5"
+    assert fmt_num(-1.25) == "-1.25"
+    assert fmt_num(2.0) == "2"
+    assert fmt_num(0.0) == "0"
+    assert fmt_num(841.89) == "841.89"
+}
+
+test "write_pdf_string" {
+    assert pdf_string("plain".clone()) == "(plain)"
+    assert pdf_string("a(b)c".clone()) == "(a\\(b\\)c)"
+    assert pdf_string("a\\b".clone()) == "(a\\\\b)"
+    assert pdf_string("a\nb".clone()) == "(a\\nb)"
+    assert pdf_string("a\rb".clone()) == "(a\\rb)"
+    assert pdf_string("a\tb".clone()) == "(a\\tb)"
+    let e_acute = std.text.from_scalar(233)
+    let with_e = "caf${e_acute}"
+    assert pdf_string(with_e.clone()) == "(caf\\351)"
+    let ctrl = std.text.from_scalar(1)
+    let with_ctrl = "x${ctrl}y"
+    assert pdf_string(with_ctrl.clone()) == "(x\\001y)"
+    assert pdf_string("".clone()) == "()"
+}
+
+test "write_hex_and_ref" {
+    assert ref_str(5) == "5 0 R"
+    assert ref_str(0) == "0 0 R"
+    let data: Vec<u8> = [222, 173, 0, 255]
+    assert hex_string(data) == "<dead00ff>"
+    let bytes: Vec<u8> = [171, 205]
+    assert hex_string(bytes) == "<abcd>"
+    let empty: Vec<u8> = []
+    assert hex_string(empty) == "<>"
+}

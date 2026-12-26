@@ -1,0 +1,122 @@
+namespace corepdf
+
+pub fn page_dict(spec: PageSpec, pages_id: u64, content_id: u64) -> str {
+    let ws = fmt_num(spec.w)
+    let hs = fmt_num(spec.h)
+    let out = "/Type /Page /Parent ${pages_id} 0 R /MediaBox [0 0 ${ws} ${hs}] /Contents ${content_id} 0 R /Resources <<".clone()
+    if spec.colorspace_extra.len() > 0 {
+        out.push(" ")
+        out.push(spec.colorspace_extra.clone())
+    }
+    if spec.fonts.len() > 0 {
+        out.push(" /Font <<")
+        for f in spec.fonts {
+            out.push(" /${f.name} ${f.obj} 0 R")
+        }
+        out.push(" >>")
+    }
+    if spec.images.len() > 0 {
+        out.push(" /XObject <<")
+        for im in spec.images {
+            out.push(" /${im.name} ${im.obj} 0 R")
+        }
+        out.push(" >>")
+    }
+    out.push(" >>")
+    if spec.struct_parents >= 0 {
+        out.push(" /StructParents ${spec.struct_parents}")
+    }
+    if spec.tabs_s {
+        out.push(" /Tabs /S")
+    }
+    if spec.annots.len() > 0 {
+        out.push(" /Annots [")
+        for a in spec.annots {
+            out.push(" ${a} 0 R")
+        }
+        out.push(" ]")
+    }
+    out
+}
+
+pub fn pages_dict(kids: Vec<u64>) -> str {
+    let out = "/Type /Pages /Kids [".clone()
+    for k in kids {
+        out.push(" ${k} 0 R")
+    }
+    let n: u64 = kids.len()
+    out.push(" ] /Count ${n}")
+    out
+}
+
+pub fn catalog_dict(pages_id: u64, extra: str) -> str {
+    let out = "/Type /Catalog /Pages ${pages_id} 0 R".clone()
+    if extra.len() > 0 {
+        out.push(" ")
+        out.push(extra.clone())
+    }
+    out
+}
+
+pub fn info_dict(title: str, author: str) -> str {
+    let out = "".clone()
+    if title.len() > 0 {
+        out.push("/Title ")
+        out.push(pdf_string(title.clone()))
+        out.push(" ")
+    }
+    if author.len() > 0 {
+        out.push("/Author ")
+        out.push(pdf_string(author.clone()))
+        out.push(" ")
+    }
+    out.push("/Creator (gocorepdfengine) /Producer (gocorepdfengine)")
+    out
+}
+
+test "page_dict_full" {
+    let spec = new_page_spec(595.28, 841.89)
+    spec.fonts.push(move FontRes { name: "F1".clone(), obj: 7 })
+    spec.fonts.push(move FontRes { name: "F2".clone(), obj: 8 })
+    spec.images.push(move ImageRes { name: "Im1".clone(), obj: 9 })
+    spec.annots.push(11)
+    spec.struct_parents = 0
+    spec.tabs_s = true
+    spec.colorspace_extra = "/ColorSpace << /DefaultRGB [/ICCBased 3 0 R] >>".clone()
+    let d = page_dict(spec, 2, 5)
+    assert d.contains("/Type /Page".clone())
+    assert d.contains("/Parent 2 0 R".clone())
+    assert d.contains("/MediaBox [0 0 595.28 841.89]".clone())
+    assert d.contains("/Contents 5 0 R".clone())
+    assert d.contains("/ColorSpace << /DefaultRGB [/ICCBased 3 0 R] >>".clone())
+    assert d.contains("/Font << /F1 7 0 R /F2 8 0 R >>".clone())
+    assert d.contains("/XObject << /Im1 9 0 R >>".clone())
+    assert d.contains("/StructParents 0".clone())
+    assert d.contains("/Tabs /S".clone())
+    assert d.contains("/Annots [ 11 0 R ]".clone())
+}
+
+test "page_dict_minimal" {
+    let spec = new_page_spec(100.0, 200.0)
+    let d = page_dict(spec, 2, 5)
+    assert d.contains("/MediaBox [0 0 100 200]".clone())
+    assert d.contains("/Font".clone()) == false
+    assert d.contains("/StructParents".clone()) == false
+    assert d.contains("/Annots".clone()) == false
+    assert d.contains("/Tabs".clone()) == false
+}
+
+test "page_pages_catalog_info" {
+    let kids: Vec<u64> = [3, 4]
+    assert pages_dict(kids) == "/Type /Pages /Kids [ 3 0 R 4 0 R ] /Count 2"
+    let no_kids: Vec<u64> = []
+    assert pages_dict(no_kids) == "/Type /Pages /Kids [ ] /Count 0"
+    assert catalog_dict(2, "".clone()) == "/Type /Catalog /Pages 2 0 R"
+    assert catalog_dict(2, "/Info 9 0 R ".clone()) == "/Type /Catalog /Pages 2 0 R /Info 9 0 R "
+    assert info_dict("".clone(), "".clone()) == "/Creator (gocorepdfengine) /Producer (gocorepdfengine)"
+    let info = info_dict("My (Title)".clone(), "Ann".clone())
+    assert info.contains("/Title (My \\(Title\\))".clone())
+    assert info.contains("/Author (Ann)".clone())
+    let title_only = info_dict("T".clone(), "".clone())
+    assert title_only.contains("/Author".clone()) == false
+}

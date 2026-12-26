@@ -1,0 +1,535 @@
+namespace corepdf
+
+pub struct Compliance {
+    pub pdf_standard: str
+    pub accessibility: str
+    pub icc_profile: str
+}
+
+pub struct Metadata {
+    pub title: str
+    pub author: str
+    pub subject: str
+    pub keywords: Vec<str>
+}
+
+pub struct Features {
+    pub bookmarks: bool
+    pub internal_links: bool
+    pub watermark: str
+}
+
+pub struct Client {
+    pub name: str
+    pub code: str
+    pub pan: str
+}
+
+pub struct Footer {
+    pub font: str
+    pub text: str
+    pub link: str
+}
+
+pub struct DigitalSig {
+    pub enable: bool
+    pub reason: str
+    pub location: str
+    pub contact_info: str
+}
+
+pub struct Trade {
+    pub id: u64
+    pub time: str
+    pub symbol: str
+    pub isin: str
+    pub action: str
+    pub qty: u64
+    pub price: f64
+    pub total: f64
+    pub currency: str
+}
+
+pub struct Financials {
+    pub net_obligation: f64
+    pub stt_tax: f64
+}
+
+pub struct Summary {
+    pub total_turnover: f64
+    pub brokerage: f64
+    pub regulatory_charges: f64
+}
+
+pub struct Audit {
+    pub timestamp: str
+    pub auditor_signature_placeholder: bool
+}
+
+pub struct ContractNote {
+    pub document_type: str
+    pub compliance: Compliance
+    pub metadata: Metadata
+    pub features: Features
+    pub client: Client
+    pub footer: Footer
+    pub digital_signature: DigitalSig
+    pub trades: Vec<Trade>
+    pub financials: Financials
+    pub summary: Summary
+    pub compliance_audit: Audit
+}
+
+priv fn cur_str(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    let v = c.opt_str(key)?
+    if v is .Some(s) {
+        s
+    } else {
+        "".clone()
+    }
+}
+
+priv fn cur_bool(c: std.json.Cursor, key: str) -> bool fails { std.json.Bad } {
+    let v = c.opt_bool(key)?
+    if v is .Some(b) {
+        b
+    } else {
+        false
+    }
+}
+
+priv fn cur_u64(c: std.json.Cursor, key: str) -> u64 fails { std.json.Bad } {
+    let v = c.opt_u64(key)?
+    if v is .Some(n) {
+        n
+    } else {
+        0u64
+    }
+}
+
+priv fn cur_f64(c: std.json.Cursor, key: str) -> f64 fails { std.json.Bad } {
+    let v = c.opt_f64(key)?
+    if v is .Some(n) {
+        n
+    } else {
+        0.0
+    }
+}
+
+priv fn parse_compliance(root: std.json.Cursor) -> Compliance fails { std.json.Bad } {
+    let o = root.opt_field("compliance")?
+    if o is .Some(c) {
+        Compliance { pdf_standard: cur_str(c, "pdf_standard")?, accessibility: cur_str(c, "accessibility")?, icc_profile: cur_str(c, "icc_profile")? }
+    } else {
+        Compliance { pdf_standard: "".clone(), accessibility: "".clone(), icc_profile: "".clone() }
+    }
+}
+
+priv fn parse_keywords(m: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let o = m.opt_field("keywords")?
+    if o is .Some(arr) {
+        let cur = arr
+        loop {
+            let .Some(el) = cur.next_elem()? else { break }
+            out.push(el.as_str()?)
+        }
+    }
+    out
+}
+
+priv fn parse_metadata(root: std.json.Cursor) -> Metadata fails { std.json.Bad } {
+    let o = root.opt_field("metadata")?
+    if o is .Some(m) {
+        Metadata { title: cur_str(m, "title")?, author: cur_str(m, "author")?, subject: cur_str(m, "subject")?, keywords: parse_keywords(m)? }
+    } else {
+        Metadata { title: "".clone(), author: "".clone(), subject: "".clone(), keywords: [] }
+    }
+}
+
+priv fn parse_features(root: std.json.Cursor) -> Features fails { std.json.Bad } {
+    let o = root.opt_field("features")?
+    if o is .Some(f) {
+        Features { bookmarks: cur_bool(f, "bookmarks")?, internal_links: cur_bool(f, "internal_links")?, watermark: cur_str(f, "watermark")? }
+    } else {
+        Features { bookmarks: false, internal_links: false, watermark: "".clone() }
+    }
+}
+
+priv fn parse_client(root: std.json.Cursor) -> Client fails { std.json.Bad } {
+    let o = root.opt_field("client")?
+    if o is .Some(c) {
+        Client { name: cur_str(c, "name")?, code: cur_str(c, "code")?, pan: cur_str(c, "pan")? }
+    } else {
+        Client { name: "".clone(), code: "".clone(), pan: "".clone() }
+    }
+}
+
+priv fn parse_footer(root: std.json.Cursor) -> Footer fails { std.json.Bad } {
+    let o = root.opt_field("footer")?
+    if o is .Some(f) {
+        Footer { font: cur_str(f, "font")?, text: cur_str(f, "text")?, link: cur_str(f, "link")? }
+    } else {
+        Footer { font: "".clone(), text: "".clone(), link: "".clone() }
+    }
+}
+
+priv fn parse_digital_sig(root: std.json.Cursor) -> DigitalSig fails { std.json.Bad } {
+    let o = root.opt_field("digital_signature")?
+    if o is .Some(d) {
+        DigitalSig { enable: cur_bool(d, "enable")?, reason: cur_str(d, "reason")?, location: cur_str(d, "location")?, contact_info: cur_str(d, "contact_info")? }
+    } else {
+        DigitalSig { enable: false, reason: "".clone(), location: "".clone(), contact_info: "".clone() }
+    }
+}
+
+priv fn parse_trades(root: std.json.Cursor) -> Vec<Trade> fails { std.json.Bad } {
+    let out: Vec<Trade> = []
+    let o = root.opt_field("trades")?
+    if o is .Some(arr) {
+        let cur = arr
+        loop {
+            let .Some(el) = cur.next_elem()? else { break }
+            out.push(move Trade { id: cur_u64(el, "id")?, time: cur_str(el, "time")?, symbol: cur_str(el, "symbol")?, isin: cur_str(el, "isin")?, action: cur_str(el, "action")?, qty: cur_u64(el, "qty")?, price: cur_f64(el, "price")?, total: cur_f64(el, "total")?, currency: cur_str(el, "currency")? })
+        }
+    }
+    out
+}
+
+priv fn parse_financials(root: std.json.Cursor) -> Financials fails { std.json.Bad } {
+    let o = root.opt_field("financials")?
+    if o is .Some(f) {
+        Financials { net_obligation: cur_f64(f, "net_obligation")?, stt_tax: cur_f64(f, "stt_tax")? }
+    } else {
+        Financials { net_obligation: 0.0, stt_tax: 0.0 }
+    }
+}
+
+priv fn parse_summary(root: std.json.Cursor) -> Summary fails { std.json.Bad } {
+    let o = root.opt_field("summary")?
+    if o is .Some(s) {
+        Summary { total_turnover: cur_f64(s, "total_turnover")?, brokerage: cur_f64(s, "brokerage")?, regulatory_charges: cur_f64(s, "regulatory_charges")? }
+    } else {
+        Summary { total_turnover: 0.0, brokerage: 0.0, regulatory_charges: 0.0 }
+    }
+}
+
+priv fn parse_audit(root: std.json.Cursor) -> Audit fails { std.json.Bad } {
+    let o = root.opt_field("compliance_audit")?
+    if o is .Some(a) {
+        Audit { timestamp: cur_str(a, "timestamp")?, auditor_signature_placeholder: cur_bool(a, "auditor_signature_placeholder")? }
+    } else {
+        Audit { timestamp: "".clone(), auditor_signature_placeholder: false }
+    }
+}
+
+pub fn note_from_json(txt: str) -> ContractNote fails { std.json.Bad, std.Malformed } {
+    let bytes = std.bytes.of_str(txt)
+    let root = std.json.Cursor.new(bytes.view_of())
+    let doc_type = cur_str(root, "document_type")?
+    let compliance = parse_compliance(root)?
+    let metadata = parse_metadata(root)?
+    let features = parse_features(root)?
+    let client = parse_client(root)?
+    let footer = parse_footer(root)?
+    let sig = parse_digital_sig(root)?
+    let trades = parse_trades(root)?
+    let financials = parse_financials(root)?
+    let summary = parse_summary(root)?
+    let audit = parse_audit(root)?
+    ContractNote { document_type: doc_type, compliance: compliance, metadata: metadata, features: features, client: client, footer: footer, digital_signature: sig, trades: trades, financials: financials, summary: summary, compliance_audit: audit }
+}
+
+pub fn load_note(path: str) -> ContractNote needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let txt = std.sys.Fs.read_text(path.clone())?
+    note_from_json(txt)?
+}
+
+priv fn expand_symbol(idx: u64) -> str {
+    if idx == 0u64 {
+        return "RELIANCE".clone()
+    }
+    if idx == 1u64 {
+        return "TCS".clone()
+    }
+    if idx == 2u64 {
+        return "INFY".clone()
+    }
+    if idx == 3u64 {
+        return "HDFCBANK".clone()
+    }
+    if idx == 4u64 {
+        return "TATASTEEL".clone()
+    }
+    if idx == 5u64 {
+        return "ICICIBANK".clone()
+    }
+    if idx == 6u64 {
+        return "SBIN".clone()
+    }
+    if idx == 7u64 {
+        return "WIPRO".clone()
+    }
+    if idx == 8u64 {
+        return "BHARTIARTL".clone()
+    }
+    if idx == 9u64 {
+        return "LT".clone()
+    }
+    if idx == 10u64 {
+        return "NIFTY24FEB22000CE".clone()
+    }
+    if idx == 11u64 {
+        return "NIFTY24FEB22000PE".clone()
+    }
+    if idx == 12u64 {
+        return "BANKNIFTY24FEB46000CE".clone()
+    }
+    if idx == 13u64 {
+        return "BANKNIFTY24FEB46000PE".clone()
+    }
+    if idx == 14u64 {
+        return "AXISBANK".clone()
+    }
+    if idx == 15u64 {
+        return "KOTAKBANK".clone()
+    }
+    if idx == 16u64 {
+        return "MARUTI".clone()
+    }
+    if idx == 17u64 {
+        return "TITAN".clone()
+    }
+    if idx == 18u64 {
+        return "ADANIENT".clone()
+    }
+    "BAJFINANCE".clone()
+}
+
+priv fn pad2(v: u64) -> str {
+    if v < 10u64 {
+        "0${v}".clone()
+    } else {
+        "${v}".clone()
+    }
+}
+
+pub fn expand_trades(mut n: ContractNote, count: u64, seed: i64) {
+    if count == 0u64 {
+        return
+    }
+    let kind = note_kind(n.clone())
+    if kind == "retail" && n.trades.len() > 0u64 && count <= n.trades.len() {
+        return
+    }
+    let rng = std.rand.seeded(seed.to_u64())
+    let trades: Vec<Trade> = []
+    let hour: u64 = 9u64
+    let min: u64 = 15u64
+    let sec: u64 = 0u64
+    let i: u64 = 0u64
+    while i < count {
+        let sym = expand_symbol(rng.below(20u64))
+        let action = "BUY".clone()
+        if rng.below(2u64) == 1u64 {
+            action = "SELL".clone()
+        }
+        let qty: u64 = (rng.below(50u64) + 1u64) * 10u64
+        let raw_price: f64 = 100.0 + rng.unit() * 3400.0
+        let cents = std.f64.trunc(raw_price * 100.0).to_i64()
+        let price: f64 = cents.to_f64() / 100.0
+        let total: f64 = qty.to_f64() * price
+        let time_str = "${pad2(hour)}:${pad2(min)}:${pad2(sec)}".clone()
+        sec = sec + 1u64
+        if sec >= 60u64 {
+            sec = 0u64
+            min = min + 1u64
+        }
+        if min >= 60u64 {
+            min = 0u64
+            hour = hour + 1u64
+        }
+        trades.push(move Trade { id: i + 1u64, time: time_str, symbol: sym, isin: "".clone(), action: action, qty: qty, price: price, total: total, currency: "".clone() })
+        i = i + 1u64
+    }
+    let turnover: f64 = 0.0
+    for t in trades {
+        turnover = turnover + t.total
+    }
+    n.trades = trades
+    let has_summary = n.summary.total_turnover != 0.0 || n.summary.brokerage != 0.0 || n.summary.regulatory_charges != 0.0
+    if kind == "active" || has_summary {
+        n.summary.total_turnover = turnover
+        if n.summary.brokerage == 0.0 {
+            n.summary.brokerage = 20.0
+        }
+        if n.summary.regulatory_charges == 0.0 {
+            n.summary.regulatory_charges = 150.0
+        }
+    }
+}
+
+pub fn clone_note(n: ContractNote) -> ContractNote {
+    n.clone()
+}
+
+pub fn money(v: f64) -> str {
+    let cents_total = std.f64.round(v * 100.0).to_i64()
+    let neg = cents_total < 0 || (v < 0.0 && cents_total == 0)
+    let a = cents_total.unsigned_abs()
+    let whole = a / 100u64
+    let frac = a % 100u64
+    let frac_s = if frac < 10u64 { "0${frac}".clone() } else { "${frac}".clone() }
+    if neg {
+        "Rs.-${whole}.${frac_s}".clone()
+    } else {
+        "Rs.${whole}.${frac_s}".clone()
+    }
+}
+
+pub fn note_kind(n: ContractNote) -> str {
+    if n.document_type == "contract_note_active" {
+        return "active".clone()
+    }
+    if n.document_type == "contract_note_hft" {
+        return "hft".clone()
+    }
+    "retail".clone()
+}
+
+test "model parses retail shaped json" {
+    let txt = r#"{"document_type":"contract_note_retail","compliance":{"pdf_standard":"PDF/A-4","accessibility":"PDF/UA-2","icc_profile":"sRGB.icc"},"metadata":{"title":"Contract Note - CN2024001","author":"GoPDFSUIT Engine","subject":"Equity Trade Confirmation","keywords":["finance","contract","equity","legal"]},"client":{"name":"Rahul Sharma","code":"RS9988","pan":"ABCDE1234F"},"footer":{"font":"Helvetica:8:000:center","text":"Zerodha Broking Ltd. | Confidential"},"digital_signature":{"enable":true,"reason":"I am the author","location":"Mumbai, India","contact_info":"compliance@brokerage.com"},"trades":[{"symbol":"TATASTEEL","isin":"INE081A01012","action":"BUY","qty":10,"price":145.5,"total":1455.0,"currency":"INR"},{"symbol":"INFY","isin":"INE009A01021","action":"SELL","qty":5,"price":1650.0,"total":8250.0,"currency":"INR"}],"financials":{"net_obligation":6795.0,"stt_tax":12.5}}"#
+    let n = note_from_json(txt)?
+    assert n.document_type == "contract_note_retail"
+    assert n.metadata.title == "Contract Note - CN2024001"
+    assert n.metadata.keywords.len() == 4u64
+    assert n.metadata.keywords[0] == "finance"
+    assert n.footer.text == "Zerodha Broking Ltd. | Confidential"
+    assert n.client.name == "Rahul Sharma"
+    assert n.client.pan == "ABCDE1234F"
+    assert n.compliance.pdf_standard == "PDF/A-4"
+    assert n.digital_signature.enable == true
+    assert n.trades.len() == 2u64
+    assert n.trades[0].symbol == "TATASTEEL"
+    assert n.trades[0].qty == 10u64
+    assert n.trades[0].price == 145.5f64
+    assert n.trades[0].total == 1455.0f64
+    assert n.trades[1].action == "SELL"
+    assert n.financials.net_obligation == 6795.0f64
+    assert n.financials.stt_tax == 12.5f64
+    assert note_kind(n.clone()) == "retail"
+}
+
+test "model parses active shaped json with missing optional blocks" {
+    let txt = r#"{"document_type":"contract_note_active","features":{"bookmarks":true,"internal_links":true,"watermark":"CONFIDENTIAL"},"footer":{"font":"Helvetica:8:000:center","text":"Active Trader Note"},"client":{"name":"Priya Venkatesh","code":"PV5544","pan":"FGHIJ5678K"},"trades":[{"symbol":"HDFCBANK","action":"BUY","qty":100,"price":1450.0,"total":145000.0}],"_note":"generated at runtime","summary":{"total_turnover":4500200.0,"brokerage":20.0,"regulatory_charges":150.0}}"#
+    let n = note_from_json(txt)?
+    assert n.features.watermark == "CONFIDENTIAL"
+    assert n.features.bookmarks == true
+    assert n.footer.text == "Active Trader Note"
+    assert n.trades.len() == 1u64
+    assert n.trades[0].price == 1450.0f64
+    assert n.summary.total_turnover == 4500200.0f64
+    assert n.metadata.title == ""
+    assert note_kind(n.clone()) == "active"
+}
+
+test "model parses hft shaped json with id time and audit" {
+    let txt = r#"{"document_type":"contract_note_hft","performance_mode":"batch_processing","footer":{"font":"Helvetica:8:000:center","text":"HFT Note"},"client":{"name":"Algo Capital LLP","code":"HFT001","pan":"ZZZZZ9999Z"},"trades":[{"id":1,"time":"09:15:01","symbol":"RELIANCE","action":"BUY","qty":500,"price":2400.05,"total":1200025.0},{"id":2000,"time":"15:29:59","symbol":"TCS","action":"BUY","qty":100,"price":3500.0,"total":350000.0}],"compliance_audit":{"timestamp":"2024-02-12T17:00:00Z","auditor_signature_placeholder":true}}"#
+    let n = note_from_json(txt)?
+    assert n.trades.len() == 2u64
+    assert n.trades[0].id == 1u64
+    assert n.trades[0].time == "09:15:01"
+    assert n.trades[0].price == 2400.05f64
+    assert n.trades[1].id == 2000u64
+    assert n.compliance_audit.timestamp == "2024-02-12T17:00:00Z"
+    assert n.compliance_audit.auditor_signature_placeholder == true
+    assert note_kind(n.clone()) == "hft"
+}
+
+test "model expand_trades replaces to exact count" {
+    let txt = r#"{"document_type":"contract_note_active","client":{"name":"Priya","code":"PV1","pan":"P1"},"trades":[{"symbol":"HDFCBANK","action":"BUY","qty":100,"price":1450.0,"total":145000.0},{"symbol":"INFY","action":"SELL","qty":5,"price":1650.0,"total":8250.0}]}"#
+    let n = note_from_json(txt)?
+    expand_trades(mut n, 5u64, 42)
+    assert n.trades.len() == 5u64
+    assert n.trades[0].id == 1u64
+    assert n.trades[0].time == "09:15:00"
+    assert n.trades[1].time == "09:15:01"
+    assert n.trades[4].id == 5u64
+    assert n.trades[0].qty > 0u64
+    assert n.summary.total_turnover > 0.0
+    assert n.summary.brokerage == 20.0f64
+    assert n.summary.regulatory_charges == 150.0f64
+}
+
+test "model expand_trades is deterministic for same seed" {
+    let txt = r#"{"document_type":"contract_note_active","client":{"name":"Priya","code":"PV1","pan":"P1"},"trades":[{"symbol":"HDFCBANK","action":"BUY","qty":100,"price":1450.0,"total":145000.0}]}"#
+    let base = note_from_json(txt)?
+    let a = clone_note(base.clone())
+    let b = clone_note(base.clone())
+    expand_trades(mut a, 5u64, 42)
+    expand_trades(mut b, 5u64, 42)
+    assert a.trades.len() == 5u64
+    assert a.trades[0].symbol == b.trades[0].symbol
+    assert a.trades[0].action == b.trades[0].action
+    assert a.trades[0].qty == b.trades[0].qty
+    assert a.trades[0].price == b.trades[0].price
+    assert a.trades[0].total == b.trades[0].total
+    assert a.trades[0].time == b.trades[0].time
+    assert a.trades[4].symbol == b.trades[4].symbol
+    assert a.trades[4].price == b.trades[4].price
+    assert base.trades.len() == 1u64
+}
+
+test "model expand_trades retail guard and zero count keep trades" {
+    let txt = r#"{"document_type":"contract_note_retail","metadata":{"title":"T","author":"A","subject":"S","keywords":[]},"client":{"name":"Rahul","code":"R1","pan":"P1"},"footer":{"font":"F","text":"foot"},"trades":[{"symbol":"TATASTEEL","isin":"I1","action":"BUY","qty":10,"price":145.5,"total":1455.0,"currency":"INR"},{"symbol":"INFY","isin":"I2","action":"SELL","qty":5,"price":1650.0,"total":8250.0}]}"#
+    let n = note_from_json(txt)?
+    expand_trades(mut n, 2u64, 42)
+    assert n.trades.len() == 2u64
+    assert n.trades[0].symbol == "TATASTEEL"
+    expand_trades(mut n, 0u64, 42)
+    assert n.trades.len() == 2u64
+    assert n.trades[0].symbol == "TATASTEEL"
+    expand_trades(mut n, 4u64, 42)
+    assert n.trades.len() == 4u64
+    assert n.trades[0].id == 1u64
+}
+
+test "model money formats rupees two decimals" {
+    assert money(1455.0) == "Rs.1455.00"
+    assert money(12.5) == "Rs.12.50"
+    assert money(0.0) == "Rs.0.00"
+    assert money(6795.0) == "Rs.6795.00"
+    assert money(2400.05f64) == "Rs.2400.05"
+    assert money(8250.0) == "Rs.8250.00"
+    assert money(-3.5) == "Rs.-3.50"
+}
+
+test "model loads real zerodha sample files" {
+    provide { std.sys.Host } {
+        let retail = load_note("../sampledata/zerodha/retail_investor.json")?
+        assert retail.metadata.title == "Contract Note - CN2024001"
+        assert retail.footer.text == "Zerodha Broking Ltd. | Contract Note - CN2024001 | Confidential"
+        assert retail.trades.len() == 2u64
+        assert retail.trades[0].price == 145.5f64
+        assert retail.trades[0].currency == "₹"
+        assert retail.metadata.keywords.len() == 4u64
+        let active = load_note("../sampledata/zerodha/active_trader.json")?
+        assert active.trades.len() == 4u64
+        assert active.features.watermark == "CONFIDENTIAL"
+        expand_trades(mut active, 40u64, 43)
+        assert active.trades.len() == 40u64
+        let hft = load_note("../sampledata/zerodha/hft_algo.json")?
+        assert hft.trades.len() == 3u64
+        assert hft.trades[0].time == "09:15:01"
+        assert hft.compliance_audit.timestamp == "2024-02-12T17:00:00Z"
+        expand_trades(mut hft, 2000u64, 44)
+        assert hft.trades.len() == 2000u64
+        assert hft.trades[1999].id == 2000u64
+    }
+}
+
+test "model note_kind defaults unknown to retail" {
+    let txt = r#"{"document_type":"something_else","client":{"name":"X","code":"C","pan":"P"},"trades":[]}"#
+    let n = note_from_json(txt)?
+    assert note_kind(n.clone()) == "retail"
+}

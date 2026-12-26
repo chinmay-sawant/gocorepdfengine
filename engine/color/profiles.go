@@ -61,7 +61,7 @@ func align4(n int) int {
 }
 
 type iccTag struct {
-	sig string
+	sig  string
 	data []byte
 }
 
@@ -178,7 +178,10 @@ func buildGray() []byte {
 
 func compress(data []byte) []byte {
 	var buf bytes.Buffer
-	w := zlib.NewWriter(&buf)
+	w, err := zlib.NewWriterLevel(&buf, zlib.BestSpeed)
+	if err != nil {
+		w = zlib.NewWriter(&buf)
+	}
 	w.Write(data)
 	w.Close()
 	return buf.Bytes()

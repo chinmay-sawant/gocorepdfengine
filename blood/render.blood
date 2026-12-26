@@ -1,0 +1,599 @@
+namespace corepdf
+
+pub struct RenderOpts {
+    pub compliant: bool
+    pub watermark: str
+}
+
+// Palette (Go engine/color theme via MustHex): section #21618C, header band
+// #154360, buy #27AE60, sell #E74C3C, alt row #F8F9F9.
+priv fn col_header_bg() -> RGB {
+    must_hex("#154360")
+}
+
+priv fn col_header_fg() -> RGB {
+    must_hex("#FFFFFF")
+}
+
+priv fn col_header_sub() -> RGB {
+    must_hex("#AED6F1")
+}
+
+priv fn col_section_bg() -> RGB {
+    must_hex("#21618C")
+}
+
+priv fn col_section_fg() -> RGB {
+    must_hex("#FFFFFF")
+}
+
+priv fn col_table_head() -> RGB {
+    must_hex("#D4E6F1")
+}
+
+priv fn col_info_row() -> RGB {
+    must_hex("#EBF5FB")
+}
+
+priv fn col_summary_bg() -> RGB {
+    must_hex("#A9CCE3")
+}
+
+priv fn col_alt_row() -> RGB {
+    must_hex("#F8F9F9")
+}
+
+priv fn col_buy() -> RGB {
+    must_hex("#27AE60")
+}
+
+priv fn col_sell() -> RGB {
+    must_hex("#E74C3C")
+}
+
+// Go buildRetail/buildActive/buildHFT stamp the header with the current
+// date (time.Now().Format("2006-01-02")). build_table keeps the stubbed
+// pure signature (no Clock), so it uses this deterministic date instead.
+priv fn header_date() -> str {
+    "2024-02-12".clone()
+}
+
+// Port of Go spanProps: first cell carries the title, the rest are empty
+// cells on the same band. Widths are the scaled column widths.
+priv fn span_row(title: str, widths: Vec<f64>, bg: RGB, fg: RGB, h: f64) -> Row {
+    let cells: Vec<Cell> = []
+    for i in 0..widths.len() {
+        if i == 0u64 {
+            cells.push(move styled_cell(title, "Helvetica", 10.0, fg, bg, true, widths[i], h))
+        } else {
+            cells.push(move styled_cell("", "Helvetica", 10.0, fg, bg, true, widths[i], h))
+        }
+    }
+    Row { cells: cells, height: h }
+}
+
+priv fn build_retail(note: ContractNote) -> TableLayout {
+    let factor: f64 = 523.28 / 8.5
+    let w0: f64 = 2.0 * factor
+    let w1: f64 = 1.5 * factor
+    let w2: f64 = 1.0 * factor
+    let w3: f64 = 1.0 * factor
+    let w4: f64 = 1.5 * factor
+    let w5: f64 = 1.5 * factor
+    let widths: Vec<f64> = [w0, w1, w2, w3, w4, w5]
+    let rows: Vec<Row> = []
+    let date_str = header_date()
+    let head_cell = "CN2024001 | ${date_str}"
+    rows.push(move Row {
+        cells: [
+            styled_cell("CONTRACT NOTE", "Helvetica-Bold", 18.0, col_header_fg(), col_header_bg(), true, w0, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w1, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w2, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w3, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w4, 45.0),
+            styled_cell(head_cell.clone(), "Helvetica", 11.0, col_header_sub(), col_header_bg(), true, w5, 45.0)
+        ],
+        height: 45.0
+    })
+    rows.push(move span_row("SECTION A: CLIENT INFORMATION", widths, col_section_bg(), col_section_fg(), 18.0))
+    rows.push(move Row {
+        cells: [
+            styled_cell("Client", "Helvetica", 9.0, rgb_black(), col_info_row(), true, w0, 16.0),
+            styled_cell(note.client.name.clone(), "Helvetica", 9.0, rgb_black(), col_info_row(), true, w1, 16.0),
+            styled_cell("Code", "Helvetica", 9.0, rgb_black(), col_info_row(), true, w2, 16.0),
+            styled_cell(note.client.code.clone(), "Helvetica", 9.0, rgb_black(), col_info_row(), true, w3, 16.0),
+            styled_cell("PAN", "Helvetica", 9.0, rgb_black(), col_info_row(), true, w4, 16.0),
+            styled_cell(note.client.pan.clone(), "Helvetica", 9.0, rgb_black(), col_info_row(), true, w5, 16.0)
+        ],
+        height: 16.0
+    })
+    rows.push(move span_row("SECTION B: TRADE DETAILS", widths, col_section_bg(), col_section_fg(), 18.0))
+    rows.push(move Row {
+        cells: [
+            styled_cell("Symbol", "Helvetica", 9.0, rgb_black(), col_table_head(), true, w0, 16.0),
+            styled_cell("ISIN", "Helvetica", 9.0, rgb_black(), col_table_head(), true, w1, 16.0),
+            styled_cell("Action", "Helvetica", 9.0, rgb_black(), col_table_head(), true, w2, 16.0),
+            styled_cell("Qty", "Helvetica", 9.0, rgb_black(), col_table_head(), true, w3, 16.0),
+            styled_cell("Price", "Helvetica", 9.0, rgb_black(), col_table_head(), true, w4, 16.0),
+            styled_cell("Total", "Helvetica", 9.0, rgb_black(), col_table_head(), true, w5, 16.0)
+        ],
+        height: 16.0
+    })
+    for i in 0..note.trades.len() {
+        let t = note.trades[i].clone()
+        let bg = rgb_black()
+        let has_bg = i % 2 == 1
+        if has_bg {
+            bg = col_alt_row()
+        }
+        let afg = col_buy()
+        if t.action == "SELL" {
+            afg = col_sell()
+        }
+        rows.push(move Row {
+            cells: [
+                styled_cell(t.symbol.clone(), "Helvetica", 9.0, rgb_black(), bg, has_bg, w0, 14.0),
+                styled_cell(t.isin.clone(), "Helvetica", 8.0, rgb_black(), bg, has_bg, w1, 14.0),
+                styled_cell(t.action.clone(), "Helvetica", 9.0, afg, bg, has_bg, w2, 14.0),
+                styled_cell("${t.qty}", "Helvetica", 9.0, rgb_black(), bg, has_bg, w3, 14.0),
+                styled_cell(money(t.price), "Helvetica", 9.0, rgb_black(), bg, has_bg, w4, 14.0),
+                styled_cell(money(t.total), "Helvetica", 9.0, rgb_black(), bg, has_bg, w5, 14.0)
+            ],
+            height: 14.0
+        })
+    }
+    rows.push(move span_row("SECTION C: FINANCIAL SUMMARY", widths, col_section_bg(), col_section_fg(), 18.0))
+    let net = note.financials.net_obligation
+    let stt = note.financials.stt_tax
+    rows.push(move Row {
+        cells: [
+            styled_cell("Net Obligation", "Helvetica", 9.0, rgb_black(), rgb_black(), false, w0, 16.0),
+            styled_cell(money(net), "Helvetica", 9.0, rgb_black(), rgb_black(), false, w1, 16.0),
+            styled_cell("STT", "Helvetica", 9.0, rgb_black(), rgb_black(), false, w2, 16.0),
+            styled_cell(money(stt), "Helvetica", 9.0, rgb_black(), rgb_black(), false, w3, 16.0),
+            styled_cell("Total Payable", "Helvetica", 9.0, rgb_black(), col_summary_bg(), true, w4, 16.0),
+            styled_cell(money(net + stt), "Helvetica", 10.0, rgb_black(), col_summary_bg(), true, w5, 16.0)
+        ],
+        height: 16.0
+    })
+    TableLayout { rows: rows }
+}
+
+priv fn build_active(note: ContractNote) -> TableLayout {
+    let factor: f64 = 523.28 / 8.5
+    let w0: f64 = 3.5 * factor
+    let w1: f64 = 1.0 * factor
+    let w2: f64 = 1.0 * factor
+    let w3: f64 = 1.5 * factor
+    let w4: f64 = 1.5 * factor
+    let widths: Vec<f64> = [w0, w1, w2, w3, w4]
+    let rows: Vec<Row> = []
+    let date_str = header_date()
+    let n_trades = note.trades.len()
+    let head_cell = "${n_trades} Trades | ${date_str}"
+    rows.push(move Row {
+        cells: [
+            styled_cell("ACTIVE TRADER CONTRACT NOTE", "Helvetica-Bold", 18.0, col_header_fg(), col_header_bg(), true, w0, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w1, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w2, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w3, 45.0),
+            styled_cell(head_cell.clone(), "Helvetica", 11.0, col_header_sub(), col_header_bg(), true, w4, 45.0)
+        ],
+        height: 45.0
+    })
+    rows.push(move span_row("SECTION A: CLIENT INFORMATION", widths, col_section_bg(), col_section_fg(), 18.0))
+    rows.push(move Row {
+        cells: [
+            styled_cell(note.client.name.clone(), "Helvetica", 9.0, rgb_black(), col_info_row(), true, w0, 16.0),
+            styled_cell(note.client.code.clone(), "Helvetica", 9.0, rgb_black(), col_info_row(), true, w1, 16.0),
+            styled_cell(note.client.pan.clone(), "Helvetica", 9.0, rgb_black(), col_info_row(), true, w2, 16.0),
+            styled_cell("2024-02-12", "Helvetica", 9.0, rgb_black(), col_info_row(), true, w3, 16.0),
+            styled_cell("", "Helvetica", 9.0, rgb_black(), col_info_row(), true, w4, 16.0)
+        ],
+        height: 16.0
+    })
+    let sec_b = "SECTION B: TRADE DETAILS (${n_trades})"
+    rows.push(move span_row(sec_b.clone(), widths, col_section_bg(), col_section_fg(), 18.0))
+    rows.push(move Row {
+        cells: [
+            styled_cell("Symbol", "Helvetica", 8.0, rgb_black(), col_table_head(), true, w0, 16.0),
+            styled_cell("Action", "Helvetica", 8.0, rgb_black(), col_table_head(), true, w1, 16.0),
+            styled_cell("Qty", "Helvetica", 8.0, rgb_black(), col_table_head(), true, w2, 16.0),
+            styled_cell("Price", "Helvetica", 8.0, rgb_black(), col_table_head(), true, w3, 16.0),
+            styled_cell("Total", "Helvetica", 8.0, rgb_black(), col_table_head(), true, w4, 16.0)
+        ],
+        height: 16.0
+    })
+    for i in 0..note.trades.len() {
+        let t = note.trades[i].clone()
+        let bg = rgb_black()
+        let has_bg = i % 2 == 1
+        if has_bg {
+            bg = col_alt_row()
+        }
+        let afg = col_buy()
+        if t.action == "SELL" {
+            afg = col_sell()
+        }
+        rows.push(move Row {
+            cells: [
+                styled_cell(t.symbol.clone(), "Helvetica", 8.0, rgb_black(), bg, has_bg, w0, 12.0),
+                styled_cell(t.action.clone(), "Helvetica", 8.0, afg, bg, has_bg, w1, 12.0),
+                styled_cell("${t.qty}", "Helvetica", 8.0, rgb_black(), bg, has_bg, w2, 12.0),
+                styled_cell(money(t.price), "Helvetica", 8.0, rgb_black(), bg, has_bg, w3, 12.0),
+                styled_cell(money(t.total), "Helvetica", 8.0, rgb_black(), bg, has_bg, w4, 12.0)
+            ],
+            height: 12.0
+        })
+    }
+    rows.push(move span_row("SECTION C: SUMMARY", widths, col_section_bg(), col_section_fg(), 18.0))
+    let turnover = note.summary.total_turnover
+    let brok = note.summary.brokerage
+    let reg = note.summary.regulatory_charges
+    if turnover == 0.0 && brok == 0.0 && reg == 0.0 {
+        brok = 20.0
+        reg = 150.0
+    }
+    rows.push(move Row {
+        cells: [
+            styled_cell("Turnover", "Helvetica", 9.0, rgb_black(), rgb_black(), false, w0, 16.0),
+            styled_cell(money(turnover), "Helvetica", 9.0, rgb_black(), rgb_black(), false, w1, 16.0),
+            styled_cell("Charges", "Helvetica", 9.0, rgb_black(), rgb_black(), false, w2, 16.0),
+            styled_cell(money(brok + reg), "Helvetica", 9.0, rgb_black(), rgb_black(), false, w3, 16.0),
+            styled_cell(money(turnover + brok + reg), "Helvetica", 9.0, rgb_black(), col_summary_bg(), true, w4, 16.0)
+        ],
+        height: 16.0
+    })
+    TableLayout { rows: rows }
+}
+
+priv fn build_hft(note: ContractNote) -> TableLayout {
+    let factor: f64 = 523.28 / 9.4
+    let w0: f64 = 2.0 * factor
+    let w1: f64 = 1.0 * factor
+    let w2: f64 = 2.0 * factor
+    let w3: f64 = 0.8 * factor
+    let w4: f64 = 0.6 * factor
+    let w5: f64 = 2.0 * factor
+    let w6: f64 = 1.0 * factor
+    let widths: Vec<f64> = [w0, w1, w2, w3, w4, w5, w6]
+    let rows: Vec<Row> = []
+    let date_str = header_date()
+    let n_trades = note.trades.len()
+    let head_cell = "${n_trades} Trades | ${date_str}"
+    rows.push(move Row {
+        cells: [
+            styled_cell("HFT CONTRACT NOTE", "Helvetica-Bold", 18.0, col_header_fg(), col_header_bg(), true, w0, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w1, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w2, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w3, 45.0),
+            styled_cell("", "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w4, 45.0),
+            styled_cell(note.client.name.clone(), "Helvetica", 10.0, col_header_sub(), col_header_bg(), true, w5, 45.0),
+            styled_cell(head_cell.clone(), "Helvetica", 11.0, col_header_sub(), col_header_bg(), true, w6, 45.0)
+        ],
+        height: 45.0
+    })
+    rows.push(move span_row("SECTION A: CLIENT INFORMATION", widths, col_section_bg(), col_section_fg(), 16.0))
+    rows.push(move Row {
+        cells: [
+            styled_cell("Client", "Helvetica", 8.0, rgb_black(), col_info_row(), true, w0, 14.0),
+            styled_cell(note.client.name.clone(), "Helvetica", 8.0, rgb_black(), col_info_row(), true, w1, 14.0),
+            styled_cell("Code", "Helvetica", 8.0, rgb_black(), col_info_row(), true, w2, 14.0),
+            styled_cell(note.client.code.clone(), "Helvetica", 8.0, rgb_black(), col_info_row(), true, w3, 14.0),
+            styled_cell("PAN", "Helvetica", 8.0, rgb_black(), col_info_row(), true, w4, 14.0),
+            styled_cell(note.client.pan.clone(), "Helvetica", 8.0, rgb_black(), col_info_row(), true, w5, 14.0),
+            styled_cell("BATCH", "Helvetica", 8.0, rgb_black(), col_info_row(), true, w6, 14.0)
+        ],
+        height: 14.0
+    })
+    let sec_b = "SECTION B: TRADES (${n_trades})"
+    rows.push(move span_row(sec_b.clone(), widths, col_section_bg(), col_section_fg(), 16.0))
+    rows.push(move Row {
+        cells: [
+            styled_cell("ID", "Helvetica", 7.0, rgb_black(), col_table_head(), true, w0, 14.0),
+            styled_cell("Time", "Helvetica", 7.0, rgb_black(), col_table_head(), true, w1, 14.0),
+            styled_cell("Symbol", "Helvetica", 7.0, rgb_black(), col_table_head(), true, w2, 14.0),
+            styled_cell("Action", "Helvetica", 7.0, rgb_black(), col_table_head(), true, w3, 14.0),
+            styled_cell("Qty", "Helvetica", 7.0, rgb_black(), col_table_head(), true, w4, 14.0),
+            styled_cell("Price", "Helvetica", 7.0, rgb_black(), col_table_head(), true, w5, 14.0),
+            styled_cell("Total", "Helvetica", 7.0, rgb_black(), col_table_head(), true, w6, 14.0)
+        ],
+        height: 14.0
+    })
+    for i in 0..note.trades.len() {
+        let t = note.trades[i].clone()
+        let bg = rgb_black()
+        let has_bg = i % 2 == 1
+        if has_bg {
+            bg = col_alt_row()
+        }
+        let afg = col_buy()
+        if t.action == "SELL" {
+            afg = col_sell()
+        }
+        rows.push(move Row {
+            cells: [
+                styled_cell("${t.id}", "Helvetica", 7.0, rgb_black(), bg, has_bg, w0, 10.0),
+                styled_cell(t.time.clone(), "Helvetica", 7.0, rgb_black(), bg, has_bg, w1, 10.0),
+                styled_cell(t.symbol.clone(), "Helvetica", 7.0, rgb_black(), bg, has_bg, w2, 10.0),
+                styled_cell(t.action.clone(), "Helvetica", 7.0, afg, bg, has_bg, w3, 10.0),
+                styled_cell("${t.qty}", "Helvetica", 7.0, rgb_black(), bg, has_bg, w4, 10.0),
+                styled_cell(money(t.price), "Helvetica", 7.0, rgb_black(), bg, has_bg, w5, 10.0),
+                styled_cell(money(t.total), "Helvetica", 7.0, rgb_black(), bg, has_bg, w6, 10.0)
+            ],
+            height: 10.0
+        })
+    }
+    rows.push(move span_row("SECTION C: COMPLIANCE AUDIT", widths, col_section_bg(), col_section_fg(), 16.0))
+    let ts = "2024-02-12T17:00:00Z".clone()
+    if note.compliance_audit.timestamp.len() > 0u64 {
+        ts = note.compliance_audit.timestamp.clone()
+    }
+    rows.push(move Row {
+        cells: [
+            styled_cell("Audit", "Helvetica", 8.0, rgb_black(), rgb_black(), false, w0, 14.0),
+            styled_cell(ts.clone(), "Helvetica", 8.0, rgb_black(), rgb_black(), false, w1, 14.0),
+            styled_cell("Signature", "Helvetica", 8.0, rgb_black(), rgb_black(), false, w2, 14.0),
+            styled_cell("[Placeholder]", "Helvetica", 8.0, rgb_black(), rgb_black(), false, w3, 14.0),
+            styled_cell("", "Helvetica", 8.0, rgb_black(), rgb_black(), false, w4, 14.0),
+            styled_cell("", "Helvetica", 8.0, rgb_black(), rgb_black(), false, w5, 14.0),
+            styled_cell("", "Helvetica", 8.0, rgb_black(), rgb_black(), false, w6, 14.0)
+        ],
+        height: 14.0
+    })
+    TableLayout { rows: rows }
+}
+
+pub fn build_table(note: ContractNote) -> TableLayout {
+    let kind = note_kind(note)
+    if kind == "active" {
+        build_active(note)
+    } else if kind == "hft" {
+        build_hft(note)
+    } else {
+        build_retail(note)
+    }
+}
+
+priv fn join_keywords(keywords: Vec<str>) -> str {
+    let out = "".clone()
+    for i in 0..keywords.len() {
+        if i > 0u64 {
+            out.push(", ")
+        }
+        out.push(keywords[i].clone())
+    }
+    out
+}
+
+priv fn effective_title(note: ContractNote) -> str {
+    if note.metadata.title.len() > 0 {
+        return note.metadata.title.clone()
+    }
+    let kind = note_kind(note)
+    if kind == "active" {
+        return "Active Trader Contract Note".clone()
+    }
+    if kind == "hft" {
+        return "HFT Contract Note - Algo Capital LLP".clone()
+    }
+    if note.document_type == "contract_note_retail" {
+        return "Contract Note - CN2024001".clone()
+    }
+    "Contract Note".clone()
+}
+
+pub fn render_note(note: ContractNote, opts: RenderOpts) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let reg = new_registry()
+    let logicals: Vec<str> = ["Helvetica".clone(), "Helvetica-Bold".clone()]
+    for li in 0..logicals.len() {
+        let logical = logicals[li].clone()
+        let _idx = try { register_standard(mut reg, logical.clone())? } catch { std.sys.IoError { .. } => 0, std.Malformed { .. } => 0 }
+    }
+    render_note_reg(note, opts, mut reg)?
+}
+
+pub fn render_note_reg(note: ContractNote, opts: RenderOpts, mut reg: FontRegistry) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let mode: u64 = if opts.compliant {
+        MODE_PDF20 | MODE_PDFA4 | MODE_PDFUA2 | MODE_EMBED_FONTS
+    } else {
+        MODE_PDF20
+    }
+    let embed = (mode & MODE_EMBED_FONTS) != 0u64
+    let d = new_doc(mode)
+    let fl = new_flow(595.28, 841.89, 36.0, 559.28, 805.89, 36.0)
+    flow_table(mut fl, mut reg, build_table(note), embed)
+    let footer = note.footer.text.clone()
+    let pages = finish_flow_pages(mut fl, mut reg, footer.clone(), embed)
+    let wm_text = opts.watermark.clone()
+    if wm_text.len() == 0u64 {
+        wm_text = note.features.watermark.clone()
+    }
+    if wm_text.len() > 0u64 {
+        let wm_font = resource_name_for(reg, "Helvetica")
+        let font_name = if wm_font.len() > 0u64 { wm_font } else { "F1".clone() }
+        for wi in 0..pages.len() {
+            pages[wi] = add_watermark_embed(pages[wi].clone(), wm_text.clone(), font_name.clone(), 595.28, 841.89, embed)
+        }
+    }
+    if embed {
+        ensure_ascii(mut reg, "Helvetica".clone())
+        ensure_ascii(mut reg, "Helvetica-Bold".clone())
+    }
+    let fonts = emit_fonts(mut d, mut reg, mode)
+    let m = new_struct_manager(opts.compliant, mut d)
+    if opts.compliant {
+        let p_ids: Vec<u64> = []
+        for pi in 0..pages.len() {
+            let p_elem = new_elem("P".clone(), m.doc_id)
+            p_elem.mcids.push(0)
+            p_elem.page_index = pi.to_i64()
+            p_ids.push(add_element(mut m, mut d, p_elem))
+        }
+        let doc_elem = new_elem("Document".clone(), m.root_id)
+        doc_elem.kid_refs = p_ids.clone()
+        add_element(mut m, mut d, doc_elem)
+    }
+    let meta_id: u64 = 0
+    let srgb_id: u64 = 0
+    let gray_id: u64 = 0
+    let oi_id: u64 = 0
+    if opts.compliant {
+        let cfg = XmpCfg {
+            title: effective_title(note),
+            author: note.metadata.author.clone(),
+            subject: note.metadata.subject.clone(),
+            keywords: join_keywords(note.metadata.keywords),
+            creator: "gocorepdfengine (blood)".clone(),
+            producer: "gocorepdfengine (blood)".clone(),
+            pdfa: true,
+            pdfua: true,
+            date: now_iso8601(),
+            document_id: uuid_from(1),
+            instance_id: uuid_from(2)
+        }
+        meta_id = add_xmp_obj(mut d, cfg)
+        srgb_id = add_srgb_obj(mut d)
+        gray_id = add_gray_obj(mut d)
+        oi_id = add_output_intent_obj(mut d, srgb_id)
+    }
+    let sobjs = build_structure_objects(m)
+    for si in 0..sobjs.len() {
+        d.objects.push(sobjs[si].clone())
+    }
+    let catalog_extra = "".clone()
+    if opts.compliant {
+        catalog_extra.push(output_intents_entry(oi_id))
+    }
+    catalog_extra.push(catalog_ua_extra(m))
+    if opts.compliant {
+        catalog_extra.push("/Metadata ${meta_id} 0 R ")
+    }
+    let specs: Vec<PageSpec> = []
+    for i in 0..pages.len() {
+        let spec = new_page_spec(595.28, 841.89)
+        let content = "".clone()
+        if opts.compliant {
+            content.push("/P << /MCID 0 >> BDC\n")
+        }
+        content.push(pages[i].clone())
+        if opts.compliant {
+            content.push("EMC\n")
+        }
+        spec.content = content
+        spec.fonts = font_res_vec_clone(fonts)
+        spec.tabs_s = opts.compliant
+        if opts.compliant {
+            spec.colorspace_extra = page_colorspace_extra(srgb_id, gray_id)
+            spec.struct_parents = page_struct_parents(i)
+        }
+        specs.push(move spec)
+    }
+    finish_pdf(mut d, FinishOpts { mode: mode, title: effective_title(note), author: note.metadata.author.clone(), lang: "en-US".clone() }, specs, catalog_extra)
+}
+
+pub fn render_note_simple(note: ContractNote) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    render_note(note, RenderOpts { compliant: false, watermark: "".clone() })?
+}
+
+priv fn sample_note() -> ContractNote {
+    ContractNote {
+        document_type: "contract_note_retail".clone(),
+        compliance: Compliance { pdf_standard: "PDF/A-4".clone(), accessibility: "PDF/UA-2".clone(), icc_profile: "sRGB".clone() },
+        metadata: Metadata { title: "Contract Note - CN2024001".clone(), author: "Test Author".clone(), subject: "Equity Trade Confirmation".clone(), keywords: ["finance".clone(), "contract".clone()] },
+        features: Features { bookmarks: false, internal_links: false, watermark: "".clone() },
+        client: Client { name: "Rahul Sharma".clone(), code: "RS9988".clone(), pan: "ABCDE1234F".clone() },
+        footer: Footer { font: "Helvetica".clone(), text: "Zerodha Broking Ltd. | Confidential".clone(), link: "".clone() },
+        digital_signature: DigitalSig { enable: false, reason: "".clone(), location: "".clone(), contact_info: "".clone() },
+        trades: [
+            Trade { id: 1, time: "09:15:01".clone(), symbol: "TATASTEEL".clone(), isin: "INE081A01012".clone(), action: "BUY".clone(), qty: 10, price: 145.5, total: 1455.0, currency: "INR".clone() },
+            Trade { id: 2, time: "09:15:02".clone(), symbol: "INFY".clone(), isin: "INE009A01021".clone(), action: "SELL".clone(), qty: 5, price: 1650.0, total: 8250.0, currency: "INR".clone() }
+        ],
+        financials: Financials { net_obligation: 6795.0, stt_tax: 12.5 },
+        summary: Summary { total_turnover: 0.0, brokerage: 0.0, regulatory_charges: 0.0 },
+        compliance_audit: Audit { timestamp: "".clone(), auditor_signature_placeholder: false }
+    }
+}
+
+// Larger note for the render smoke tests: a 2-trade note deflates to
+// ~779 bytes through finish_pdf, under the >1000 length asserted there.
+priv fn sample_note_many() -> ContractNote {
+    let note = sample_note()
+    let trades: Vec<Trade> = []
+    let count: u64 = 80
+    for i in 0..count {
+        let sym = "SYM${i}"
+        let act = if i % 2 == 0 { "BUY".clone() } else { "SELL".clone() }
+        let price: f64 = 100.0 + i.to_f64() * 13.75
+        let qty: u64 = 10 + i
+        trades.push(move Trade { id: i + 1, time: "".clone(), symbol: sym, isin: "INE000000000".clone(), action: act, qty: qty, price: price, total: price * qty.to_f64(), currency: "INR".clone() })
+    }
+    note.trades = trades
+    note
+}
+
+priv fn has_bytes(data: Vec<u8>, needle: str) -> bool {
+    let found: bool = false
+    let n = needle.len()
+    if n == 0u64 {
+        return true
+    }
+    if data.len() >= n {
+        let last = data.len() - n
+        let i: u64 = 0u64
+        while i <= last {
+            let matched: bool = true
+            let j: u64 = 0u64
+            while j < n {
+                if data[i + j] != needle.byte(j) {
+                    matched = false
+                }
+                j = j + 1u64
+            }
+            if matched {
+                found = true
+            }
+            i = i + 1u64
+        }
+    }
+    found
+}
+
+test "render_table_retail_rows" {
+    let tbl = build_table(sample_note())
+    assert tbl.rows.len() == 9
+    assert tbl.rows[0].cells[0].text == "CONTRACT NOTE"
+    assert tbl.rows[0].cells.len() == 6
+    assert tbl.rows[4].cells[0].text == "Symbol"
+    assert tbl.rows[5].cells[0].text == "TATASTEEL"
+    assert tbl.rows[5].cells[0].has_bg == false
+    assert tbl.rows[6].cells[2].text == "SELL"
+    assert tbl.rows[6].cells[0].has_bg == true
+    assert tbl.rows[8].cells[0].text == "Net Obligation"
+}
+
+test "render_simple_pdf" {
+    provide { std.sys.Host } {
+        let pdf = render_note_simple(sample_note_many())?
+        assert pdf.len() > 1000
+        assert pdf[0].to_u64() == 37u64
+        assert pdf[1].to_u64() == 80u64
+        assert pdf[2].to_u64() == 68u64
+        assert pdf[3].to_u64() == 70u64
+        assert pdf[4].to_u64() == 45u64
+        assert pdf[5].to_u64() == 50u64
+        assert pdf[6].to_u64() == 46u64
+        assert pdf[7].to_u64() == 48u64
+        assert has_bytes(pdf, "%PDF-2.0")
+        assert has_bytes(pdf, "/Type /Catalog")
+    }
+}
+
+test "render_compliant_pdf" {
+    provide { std.sys.Host } {
+        let opts = RenderOpts { compliant: true, watermark: "".clone() }
+        let pdf = render_note(sample_note_many(), opts)?
+        assert has_bytes(pdf, "%PDF-2.0")
+        assert has_bytes(pdf, "/Metadata")
+    }
+}

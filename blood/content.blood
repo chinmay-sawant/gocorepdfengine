@@ -1,0 +1,221 @@
+namespace corepdf
+
+pub struct ContentBuilder {
+    pub buf: str
+}
+
+pub fn new_content() -> ContentBuilder {
+    ContentBuilder { buf: "".clone() }
+}
+
+pub fn content_bytes(c: ContentBuilder) -> Vec<u8> {
+    std.bytes.of_str(c.buf.clone())
+}
+
+priv fn ct_hex_upper(v: u64) -> str {
+    let digits = "0123456789ABCDEF".clone()
+    let rev = "".clone()
+    let x: u64 = v
+    if x == 0 {
+        rev.push_byte(digits.byte(0))
+    } else {
+        let y: u64 = x
+        while y > 0 {
+            let n: u64 = y % 16
+            rev.push_byte(digits.byte(n))
+            y = y / 16
+        }
+    }
+    let out = "".clone()
+    let i: u64 = rev.len()
+    while i > 0 {
+        i = i - 1
+        out.push_byte(rev.byte(i))
+    }
+    out
+}
+
+priv fn ct_hex4(cp: u64) -> str {
+    let h = ct_hex_upper(cp)
+    let out = "".clone()
+    let pad: u64 = if h.len() >= 4 { 0 } else { 4 - h.len() }
+    for _i in 0..pad {
+        out.push("0")
+    }
+    out.push(h.clone())
+    out
+}
+
+pub fn c_bt(mut c: ContentBuilder) {
+    c.buf.push("BT\n")
+}
+pub fn c_et(mut c: ContentBuilder) {
+    c.buf.push("ET\n")
+}
+pub fn c_tf(mut c: ContentBuilder, name: str, size: f64) {
+    let sz = fmt_num(size)
+    c.buf.push("/${name} ${sz} Tf\n")
+}
+pub fn c_td(mut c: ContentBuilder, tx: f64, ty: f64) {
+    let a = fmt_num(tx)
+    let b = fmt_num(ty)
+    c.buf.push("${a} ${b} Td\n")
+}
+pub fn c_tj(mut c: ContentBuilder, text: str) {
+    c.buf.push(pdf_string(text.clone()))
+    c.buf.push(" Tj\n")
+}
+pub fn c_tj_cid(mut c: ContentBuilder, text: str) {
+    let out = "<".clone()
+    for ch in text.chars() {
+        let cp: u64 = ch.to_u64()
+        out.push(ct_hex4(cp))
+    }
+    out.push("> Tj\n")
+    c.buf.push(out.clone())
+}
+pub fn c_tm(mut c: ContentBuilder, a: f64, b: f64, cc: f64, dd: f64, e: f64, f: f64) {
+    let sa = fmt_num(a)
+    let sb = fmt_num(b)
+    let sc = fmt_num(cc)
+    let sd = fmt_num(dd)
+    let se = fmt_num(e)
+    let sf = fmt_num(f)
+    c.buf.push("${sa} ${sb} ${sc} ${sd} ${se} ${sf} Tm\n")
+}
+pub fn c_tl(mut c: ContentBuilder, leading: f64) {
+    let v = fmt_num(leading)
+    c.buf.push("${v} TL\n")
+}
+pub fn c_re(mut c: ContentBuilder, x: f64, y: f64, w: f64, h: f64) {
+    let sx = fmt_num(x)
+    let sy = fmt_num(y)
+    let sw = fmt_num(w)
+    let sh = fmt_num(h)
+    c.buf.push("${sx} ${sy} ${sw} ${sh} re\n")
+}
+pub fn c_m(mut c: ContentBuilder, x: f64, y: f64) {
+    let sx = fmt_num(x)
+    let sy = fmt_num(y)
+    c.buf.push("${sx} ${sy} m\n")
+}
+pub fn c_l(mut c: ContentBuilder, x: f64, y: f64) {
+    let sx = fmt_num(x)
+    let sy = fmt_num(y)
+    c.buf.push("${sx} ${sy} l\n")
+}
+pub fn c_h(mut c: ContentBuilder) {
+    c.buf.push("h\n")
+}
+pub fn c_s(mut c: ContentBuilder) {
+    c.buf.push("s\n")
+}
+pub fn c_S(mut c: ContentBuilder) {
+    c.buf.push("S\n")
+}
+pub fn c_f(mut c: ContentBuilder) {
+    c.buf.push("f\n")
+}
+pub fn c_w(mut c: ContentBuilder, width: f64) {
+    let v = fmt_num(width)
+    c.buf.push("${v} w\n")
+}
+pub fn c_rg(mut c: ContentBuilder, r: f64, g: f64, b: f64) {
+    let sr = fmt_num(r)
+    let sg = fmt_num(g)
+    let sb = fmt_num(b)
+    c.buf.push("${sr} ${sg} ${sb} rg\n")
+}
+pub fn c_RG(mut c: ContentBuilder, r: f64, g: f64, b: f64) {
+    let sr = fmt_num(r)
+    let sg = fmt_num(g)
+    let sb = fmt_num(b)
+    c.buf.push("${sr} ${sg} ${sb} RG\n")
+}
+pub fn c_g(mut c: ContentBuilder, gray: f64) {
+    let v = fmt_num(gray)
+    c.buf.push("${v} g\n")
+}
+pub fn c_q(mut c: ContentBuilder) {
+    c.buf.push("q\n")
+}
+pub fn c_Q(mut c: ContentBuilder) {
+    c.buf.push("Q\n")
+}
+pub fn c_cm(mut c: ContentBuilder, a: f64, b: f64, cc: f64, dd: f64, e: f64, f: f64) {
+    let sa = fmt_num(a)
+    let sb = fmt_num(b)
+    let sc = fmt_num(cc)
+    let sd = fmt_num(dd)
+    let se = fmt_num(e)
+    let sf = fmt_num(f)
+    c.buf.push("${sa} ${sb} ${sc} ${sd} ${se} ${sf} cm\n")
+}
+pub fn c_do(mut c: ContentBuilder, name: str) {
+    c.buf.push("/${name} Do\n")
+}
+pub fn c_bdc(mut c: ContentBuilder, tag: str, mcid: u64) {
+    c.buf.push("/${tag} <</MCID ${mcid}>> BDC\n")
+}
+pub fn c_bmc(mut c: ContentBuilder, tag: str) {
+    c.buf.push("/${tag} BMC\n")
+}
+pub fn c_emc(mut c: ContentBuilder) {
+    c.buf.push("EMC\n")
+}
+pub fn c_artifact_top(mut c: ContentBuilder) {
+    c.buf.push("/Artifact << /Attached [/Top] /Type /Pagination >> BDC\n")
+}
+
+test "content_text_ops" {
+    let c = new_content()
+    c_bt(mut c)
+    c_tf(mut c, "F1".clone(), 12.0)
+    c_td(mut c, 72.0, 700.0)
+    c_tj(mut c, "Hi (x)".clone())
+    c_et(mut c)
+    assert c.buf == "BT\n/F1 12 Tf\n72 700 Td\n(Hi \\(x\\)) Tj\nET\n"
+    let again = content_bytes(c)
+    assert again.len() == c.buf.len()
+}
+
+test "content_tj_cid_and_bdc" {
+    let c = new_content()
+    c_bdc(mut c, "P".clone(), 0)
+    c_tj_cid(mut c, "A".clone())
+    c_emc(mut c)
+    assert c.buf == "/P <</MCID 0>> BDC\n<0041> Tj\nEMC\n"
+    let e_acute = std.text.from_scalar(233)
+    let inp = "A${e_acute}"
+    let c2 = new_content()
+    c_tj_cid(mut c2, inp.clone())
+    assert c2.buf == "<004100E9> Tj\n"
+}
+
+test "content_path_ops" {
+    let c = new_content()
+    c_q(mut c)
+    c_rg(mut c, 1.0, 0.0, 0.5)
+    c_RG(mut c, 0.0, 0.0, 0.0)
+    c_w(mut c, 0.5)
+    c_re(mut c, 36.0, 700.0, 100.0, 20.0)
+    c_f(mut c)
+    c_m(mut c, 36.0, 700.0)
+    c_l(mut c, 136.0, 700.0)
+    c_h(mut c)
+    c_s(mut c)
+    c_g(mut c, 0.85)
+    c_cm(mut c, 1.0, 0.0, 0.0, 1.0, 10.0, 20.0)
+    c_do(mut c, "Im1".clone())
+    c_bmc(mut c, "Artifact".clone())
+    c_Q(mut c)
+    assert c.buf == "q\n1 0 0.5 rg\n0 0 0 RG\n0.5 w\n36 700 100 20 re\nf\n36 700 m\n136 700 l\nh\ns\n0.85 g\n1 0 0 1 10 20 cm\n/Im1 Do\n/Artifact BMC\nQ\n"
+}
+
+test "content_tm_tl_artifact" {
+    let c = new_content()
+    c_tm(mut c, 1.0, 0.0, 0.0, 1.0, 72.0, 691.89)
+    c_tl(mut c, 14.0)
+    c_artifact_top(mut c)
+    assert c.buf == "1 0 0 1 72 691.89 Tm\n14 TL\n/Artifact << /Attached [/Top] /Type /Pagination >> BDC\n"
+}

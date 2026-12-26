@@ -174,7 +174,7 @@ func (s *Stream) Bytes() []byte {
 
 func (s *Stream) Compress() error {
 	var compressed bytes.Buffer
-	w, err := flate.NewWriter(&compressed, flate.DefaultCompression)
+	w, err := flate.NewWriter(&compressed, flate.BestSpeed)
 	if err != nil {
 		return err
 	}

@@ -25,6 +25,13 @@ func (f *Font) AddChar(r rune) {
 	}
 }
 
+// ResetUsedChars clears the used-glyph set while keeping the loaded
+// cmap, glyph metrics, and raw font data, so a shared font can be
+// reused for another document.
+func (f *Font) ResetUsedChars() {
+	f.Glyphs = make(map[rune]*Glyph)
+}
+
 func (f *Font) AddChars(chars []rune) {
 	for _, r := range chars {
 		f.AddChar(r)
@@ -49,6 +56,16 @@ func (f *Font) GenerateSubset() error {
 		}
 	}
 
+	sortedGIDs := make([]int, 0, len(usedGIDs))
+	for gid := range usedGIDs {
+		sortedGIDs = append(sortedGIDs, int(gid))
+	}
+	sort.Ints(sortedGIDs)
+	key := fmt.Sprint(sortedGIDs)
+	if key == f.subsetKey && len(f.SubsetData) > 0 {
+		return nil
+	}
+
 	entries, err := tableDir(f.RawData)
 	if err != nil {
 		return err
@@ -71,6 +88,7 @@ func (f *Font) GenerateSubset() error {
 		return fmt.Errorf("font: generated subset is invalid (too short)")
 	}
 
+	f.subsetKey = key
 	f.SubsetData = subset
 	return nil
 }
@@ -253,10 +271,10 @@ func buildSubsetTTF(f *Font, orig []byte, entries []tableDirEntry, usedGIDs map[
 		// Wrap in cmap table header (version + numTables + encoding record)
 		headerLen := uint32(4 + 8)
 		cmap := make([]byte, headerLen+uint32(len(subtable)))
-		binary.BigEndian.PutUint16(cmap, 0)      // version
-		binary.BigEndian.PutUint16(cmap[2:], 1)   // numTables
-		binary.BigEndian.PutUint16(cmap[4:], 3)   // platformID = Microsoft
-		binary.BigEndian.PutUint16(cmap[6:], 1)   // encodingID = Unicode BMP
+		binary.BigEndian.PutUint16(cmap, 0)             // version
+		binary.BigEndian.PutUint16(cmap[2:], 1)         // numTables
+		binary.BigEndian.PutUint16(cmap[4:], 3)         // platformID = Microsoft
+		binary.BigEndian.PutUint16(cmap[6:], 1)         // encodingID = Unicode BMP
 		binary.BigEndian.PutUint32(cmap[8:], headerLen) // offset to subtable
 		copy(cmap[headerLen:], subtable)
 		newCMapData = cmap
@@ -316,7 +334,7 @@ func buildSubsetTTF(f *Font, orig []byte, entries []tableDirEntry, usedGIDs map[
 	for 1<<(entrySelector+1) <= numTables {
 		entrySelector++
 	}
-	searchRange := uint16(1 << entrySelector) * 16
+	searchRange := uint16(1<<entrySelector) * 16
 	rangeShift := numTables*16 - searchRange
 
 	header := make([]byte, 12)
@@ -467,7 +485,7 @@ func buildFormat4CMap(usedChars []rune, gidMap map[uint16]uint16) []byte {
 	for 1<<(srEntrySelector+1) <= uint16(segCount) {
 		srEntrySelector++
 	}
-	srSearchRangeBytes := uint16(1 << srEntrySelector) * 2
+	srSearchRangeBytes := uint16(1<<srEntrySelector) * 2
 	binary.BigEndian.PutUint16(data[8:], srSearchRangeBytes)
 	binary.BigEndian.PutUint16(data[10:], srEntrySelector)
 	binary.BigEndian.PutUint16(data[12:], uint16(segCount)*2-srSearchRangeBytes)
@@ -520,4 +538,3 @@ func buildEmptyFormat4CMap() []byte {
 	binary.BigEndian.PutUint16(data[22:], 0)
 	return data
 }
-

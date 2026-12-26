@@ -1,0 +1,108 @@
+namespace corepdf
+
+pub fn tier_file(tier: str) -> str {
+    if tier == "active" {
+        "active_trader.json"
+    } else if tier == "hft" {
+        "hft_algo.json"
+    } else {
+        "retail_investor.json"
+    }
+}
+
+pub fn tier_trade_count(tier: str) -> u64 {
+    if tier == "active" {
+        40
+    } else if tier == "hft" {
+        2000
+    } else {
+        0
+    }
+}
+
+pub fn tier_cached_seed(tier: str) -> i64 {
+    if tier == "active" {
+        43
+    } else if tier == "hft" {
+        44
+    } else {
+        42
+    }
+}
+
+pub fn resolve_note_path(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let preferred = "../sampledata/zerodha/${file}"
+    if std.sys.Fs.exists(preferred)? {
+        preferred
+    } else {
+        "sampledata/zerodha/${file}"
+    }
+}
+
+pub fn prepare_note(base: ContractNote, tier: str, seed: i64) -> ContractNote {
+    let n = clone_note(base)
+    let count = tier_trade_count(tier)
+    if count > 0 {
+        expand_trades(mut n, count, seed)
+    }
+    n
+}
+
+pub fn checksum_bytes(pdf: Vec<u8>) -> u64 {
+    let acc: u64 = pdf.len()
+    let i: u64 = 0
+    while i < pdf.len() {
+        acc = acc + pdf[i].to_u64()
+        i = i + 997
+    }
+    acc
+}
+
+pub fn bench_generation(tier: str, iterations: u64, cache: bool, compliant: bool) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = resolve_note_path(tier_file(tier))?
+    let base = load_note(path)?
+    let opts = RenderOpts { compliant: compliant, watermark: "" }
+    let reg = new_registry()
+    let logicals: Vec<str> = ["Helvetica".clone(), "Helvetica-Bold".clone()]
+    for li in 0..logicals.len() {
+        let logical = logicals[li].clone()
+        let _idx = try { register_standard(mut reg, logical.clone())? } catch { std.sys.IoError { .. } => 0, std.Malformed { .. } => 0 }
+    }
+    let checksum: u64 = 0
+    if cache {
+        let prepared = prepare_note(base, tier, tier_cached_seed(tier))
+        for _i in 0..iterations {
+            clear_used(mut reg)
+            let pdf = render_note_reg(prepared, opts, mut reg)?
+            checksum = checksum + checksum_bytes(pdf)
+        }
+    } else {
+        let seed: i64 = 42
+        for _i in 0..iterations {
+            let note = prepare_note(base, tier, seed)
+            clear_used(mut reg)
+            let pdf = render_note_reg(note, opts, mut reg)?
+            checksum = checksum + checksum_bytes(pdf)
+            seed = seed + 1
+        }
+    }
+    checksum
+}
+
+test "bench_checksum" {
+    let s = "abc"
+    assert checksum_bytes(std.bytes.of_str(s)) == 100
+    let empty: Vec<u8> = []
+    assert checksum_bytes(empty) == 0
+}
+
+test "bench_tier" {
+    assert tier_file("hft") == "hft_algo.json"
+    assert tier_file("active") == "active_trader.json"
+    assert tier_file("retail") == "retail_investor.json"
+    assert tier_trade_count("hft") == 2000
+    assert tier_trade_count("active") == 40
+    assert tier_trade_count("retail") == 0
+    assert tier_cached_seed("active") == 43
+    assert tier_cached_seed("hft") == 44
+}

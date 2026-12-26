@@ -1,0 +1,260 @@
+namespace corepdf
+
+pub fn rgb_black() -> RGB {
+    RGB { r: 0.0, g: 0.0, b: 0.0 }
+}
+
+pub fn rgb_white() -> RGB {
+    RGB { r: 1.0, g: 1.0, b: 1.0 }
+}
+
+priv fn hex_digit(b: u8, at: u64) -> u64 fails { std.Malformed } {
+    let v = b.to_u64()
+    if v >= 48 && v <= 57 {
+        v - 48
+    } else if v >= 65 && v <= 70 {
+        v - 55
+    } else if v >= 97 && v <= 102 {
+        v - 87
+    } else {
+        fail std.Malformed { at: at }
+    }
+}
+
+pub fn parse_hex(s: str) -> RGB fails { std.Malformed } {
+    let t = s.trim()
+    let start: u64 = if t.starts_with("#") { 1 } else { 0 }
+    let n = t.len() - start
+    if n == 3 {
+        let r = hex_digit(t.byte(start), start)?
+        let g = hex_digit(t.byte(start + 1), start + 1)?
+        let b = hex_digit(t.byte(start + 2), start + 2)?
+        let rr = r * 16 + r
+        let gg = g * 16 + g
+        let bb = b * 16 + b
+        RGB { r: rr.to_f64() / 255.0f64, g: gg.to_f64() / 255.0f64, b: bb.to_f64() / 255.0f64 }
+    } else if n == 6 {
+        let r1 = hex_digit(t.byte(start), start)?
+        let r2 = hex_digit(t.byte(start + 1), start + 1)?
+        let g1 = hex_digit(t.byte(start + 2), start + 2)?
+        let g2 = hex_digit(t.byte(start + 3), start + 3)?
+        let b1 = hex_digit(t.byte(start + 4), start + 4)?
+        let b2 = hex_digit(t.byte(start + 5), start + 5)?
+        let rr = r1 * 16 + r2
+        let gg = g1 * 16 + g2
+        let bb = b1 * 16 + b2
+        RGB { r: rr.to_f64() / 255.0f64, g: gg.to_f64() / 255.0f64, b: bb.to_f64() / 255.0f64 }
+    } else {
+        fail std.Malformed { at: t.len() }
+    }
+}
+
+pub fn must_hex(s: str) -> RGB {
+    parse_hex(s) ?? rgb_black()
+}
+
+priv struct IccTag {
+    sig: str
+    data: Vec<u8>
+}
+
+priv fn align4(n: u64) -> u64 {
+    let r = n % 4
+    if r == 0 { n } else { n + (4 - r) }
+}
+
+priv fn s15_fixed16(v: f64) -> u32 {
+    (v * 65536.0f64).to_u32()
+}
+
+priv fn put_at(mut b: std.bytes.Bytes, at: u64, s: str) {
+    b.copy_from_str(at, s, 0, s.len())
+}
+
+priv fn build_header(size: u32, device_class: str, color_space: str, pcs: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.zeroed(128)
+    b.put_u32_be(0, size)
+    put_at(mut b, 4, "appl")
+    b.put_u32_be(8, 0x02100000)
+    put_at(mut b, 12, device_class)
+    put_at(mut b, 16, color_space)
+    put_at(mut b, 20, pcs)
+    b.put_u16_be(24, 2024)
+    b.put_u16_be(26, 1)
+    b.put_u16_be(28, 1)
+    b.put_u16_be(30, 0)
+    b.put_u16_be(32, 0)
+    b.put_u16_be(34, 0)
+    put_at(mut b, 36, "acsp")
+    put_at(mut b, 40, "APPL")
+    b.put_u32_be(64, 0)
+    b.put_u32_be(68, s15_fixed16(0.9642f64))
+    b.put_u32_be(72, s15_fixed16(1.0f64))
+    b.put_u32_be(76, s15_fixed16(0.8249f64))
+    put_at(mut b, 80, "appl")
+    b
+}
+
+priv fn build_icc_profile(device_class: str, color_space: str, pcs: str, tags: Vec<IccTag>) -> Vec<u8> {
+    let tag_count = tags.len()
+    let tag_table_size = 4 + tag_count * 12
+    let data_start = 128 + tag_table_size
+    let total_data_size: u64 = 0
+    for t in tags {
+        total_data_size += align4(t.data.len())
+    }
+    let size = data_start + total_data_size
+    let b = build_header(size.to_u32(), device_class, color_space, pcs)
+    b.push_u32_be(tag_count.to_u32())
+    let offset = data_start
+    for t in tags {
+        b.push_str(t.sig)
+        b.push_u32_be(offset.to_u32())
+        b.push_u32_be(t.data.len().to_u32())
+        offset += align4(t.data.len())
+    }
+    for t in tags {
+        b.push_bytes(t.data.view_of())
+        while b.len() % 4 != 0 {
+            b.push_byte(0)
+        }
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_desc(text: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("desc")
+    b.push_u32_be(0)
+    b.push_u32_be((text.len() + 1).to_u32())
+    b.push_str(text)
+    b.push_byte(0)
+    b.push_u32_be(0)
+    b.push_u16_be(0)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_xyz(x: f64, y: f64, z: f64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("XYZ ")
+    b.push_u32_be(0)
+    b.push_u32_be(s15_fixed16(x))
+    b.push_u32_be(s15_fixed16(y))
+    b.push_u32_be(s15_fixed16(z))
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_curve(gamma: f64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("curv")
+    b.push_u32_be(0)
+    b.push_u32_be(1)
+    b.push_u16_be((gamma * 256.0f64 + 0.5f64).to_u32().to_u16())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn srgb_profile() -> Vec<u8> {
+    build_icc_profile("mntr", "RGB ", "XYZ ", [
+        IccTag { sig: "desc".clone(), data: build_desc("sRGB IEC61966-2.1") },
+        IccTag { sig: "cprt".clone(), data: build_desc("Copyright (c)") },
+        IccTag { sig: "wtpt".clone(), data: build_xyz(0.9642f64, 1.0f64, 0.8249f64) },
+        IccTag { sig: "rXYZ".clone(), data: build_xyz(0.4361f64, 0.2225f64, 0.0139f64) },
+        IccTag { sig: "gXYZ".clone(), data: build_xyz(0.3851f64, 0.7169f64, 0.0971f64) },
+        IccTag { sig: "bXYZ".clone(), data: build_xyz(0.1431f64, 0.0606f64, 0.7140f64) },
+        IccTag { sig: "rTRC".clone(), data: build_curve(2.2f64) },
+        IccTag { sig: "gTRC".clone(), data: build_curve(2.2f64) },
+        IccTag { sig: "bTRC".clone(), data: build_curve(2.2f64) }
+    ])
+}
+
+pub fn gray_profile() -> Vec<u8> {
+    build_icc_profile("mntr", "GRAY", "XYZ ", [
+        IccTag { sig: "desc".clone(), data: build_desc("Gray ICC profile") },
+        IccTag { sig: "cprt".clone(), data: build_desc("Copyright (c)") },
+        IccTag { sig: "wtpt".clone(), data: build_xyz(0.9642f64, 1.0f64, 0.8249f64) },
+        IccTag { sig: "kTRC".clone(), data: build_curve(2.2f64) }
+    ])
+}
+
+pub fn add_srgb_obj(mut d: PdfDoc) -> u64 {
+    add_stream_obj(mut d, "/N 3 /Alternate /DeviceRGB".clone(), srgb_profile(), true)
+}
+
+pub fn add_gray_obj(mut d: PdfDoc) -> u64 {
+    add_stream_obj(mut d, "/N 1 /Alternate /DeviceGray".clone(), gray_profile(), true)
+}
+
+priv fn be32(p: Vec<u8>, at: u64) -> u64 {
+    (p[at].to_u64() << 24) | (p[at + 1].to_u64() << 16) | (p[at + 2].to_u64() << 8) | p[at + 3].to_u64()
+}
+
+test "parse hex theme color" {
+    let c = parse_hex("#21618C")?
+    assert c.r == 33.0f64 / 255.0f64
+    assert c.g == 97.0f64 / 255.0f64
+    assert c.b == 140.0f64 / 255.0f64
+    let bare = parse_hex("21618C")?
+    assert bare.r == c.r
+    assert bare.g == c.g
+    assert bare.b == c.b
+    let short = parse_hex("#abc")?
+    assert short.r == 170.0f64 / 255.0f64
+    assert short.g == 187.0f64 / 255.0f64
+    assert short.b == 204.0f64 / 255.0f64
+    let bad = must_hex("nope")
+    assert bad.r == 0.0f64
+    assert bad.g == 0.0f64
+    assert bad.b == 0.0f64
+}
+
+test "srgb profile header" {
+    let p = srgb_profile()
+    assert p.len() == 436
+    let size = (p[0].to_u64() << 24) | (p[1].to_u64() << 16) | (p[2].to_u64() << 8) | p[3].to_u64()
+    assert size == p.len()
+    assert p[4].to_u64() == 97
+    assert p[36].to_u64() == 97
+    assert p[12].to_u64() == 109
+    assert be32(p, 0) == 436
+    assert be32(p, 128) == 9
+    assert be32(p, 136) == 240
+    assert be32(p, 140) == 36
+    assert be32(p, 148) == 276
+    assert be32(p, 208) == 388
+    assert be32(p, 212) == 14
+    assert be32(p, 68) == 63189
+    assert be32(p, 72) == 65536
+    assert be32(p, 76) == 54060
+}
+
+test "gray profile header" {
+    let p = gray_profile()
+    assert p.len() == 284
+    let size = (p[0].to_u64() << 24) | (p[1].to_u64() << 16) | (p[2].to_u64() << 8) | p[3].to_u64()
+    assert size == p.len()
+    assert p[16].to_u64() == 71
+    assert p[17].to_u64() == 82
+    assert be32(p, 0) == 284
+    assert be32(p, 128) == 4
+    assert be32(p, 136) == 180
+    assert be32(p, 140) == 35
+    assert p[168].to_u64() == 107
+    assert be32(p, 172) == 268
+    assert be32(p, 176) == 14
+}
+
+test "srgb and gray objects" {
+    let d = new_doc(2)
+    let sid = add_srgb_obj(mut d)
+    assert sid == 1
+    assert d.objects.len() == 1
+    assert d.objects[0].compress == true
+    assert d.objects[0].stream.len() == 436
+    assert d.objects[0].dict.contains("/N 3")
+    assert d.objects[0].dict.contains("/Alternate /DeviceRGB")
+    let gid = add_gray_obj(mut d)
+    assert gid == 2
+    assert d.objects[1].stream.len() == 284
+    assert d.objects[1].dict.contains("/N 1")
+    assert d.objects[1].dict.contains("/Alternate /DeviceGray")
+}

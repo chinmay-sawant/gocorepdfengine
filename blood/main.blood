@@ -1,0 +1,160 @@
+namespace corepdf
+
+pub fn usage_text() -> str {
+    "usage: corepdf [minimal [out.pdf] | minimal-a4 [out.pdf] | table [out.pdf] | pdf <tier> <out.pdf|-> [nocomply] | bench <tier|all> <iters> [cache|nocache] [comply|nocomply]]\n"
+}
+
+priv fn arg_or(args: Vec<str>, i: u64, fallback: str) -> str {
+    if i < args.len() {
+        args[i].clone()
+    } else {
+        fallback.clone()
+    }
+}
+
+priv fn write_pdf(out: str, pdf: Vec<u8>, announce: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if out == "-" {
+        std.sys.Stdio.write_out(pdf.view_of())?
+        0
+    } else {
+        let nbytes = pdf.len()
+        std.sys.Fs.write(out, pdf)?
+        if announce {
+            std.sys.Stdio.write_out("saved ${out} (${nbytes} bytes)\n")?
+        }
+        0
+    }
+}
+
+priv fn run_minimal(out: str, a4: bool) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let reg = new_registry()
+    let mode: u64 = if a4 {
+        MODE_PDF20 | MODE_PDFA4 | MODE_PDFUA2 | MODE_EMBED_FONTS
+    } else {
+        MODE_PDF20
+    }
+    if a4 {
+        let _idx = try { register_standard(mut reg, "Helvetica")? } catch {
+            std.sys.IoError { .. } => 0
+            std.Malformed { .. } => 0
+        }
+    }
+    let pdf = generate_minimal_pdf("Hello from Blood corepdf", mode, 24.0, mut reg)?
+    write_pdf(out, pdf, true)?
+}
+
+priv fn run_table(out: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let black = RGB { r: 0.0, g: 0.0, b: 0.0 }
+    let white = RGB { r: 1.0, g: 1.0, b: 1.0 }
+    let dark = RGB { r: 0.08, g: 0.38, b: 0.55 }
+    let rows: Vec<Row> = []
+    rows.push(move Row { cells: [styled_cell("Item", "Helvetica", 10.0, white, dark, true, 170.0, 0.0), styled_cell("Qty", "Helvetica", 10.0, white, dark, true, 170.0, 0.0), styled_cell("Amount", "Helvetica", 10.0, white, dark, true, 170.0, 0.0)], height: 0.0 })
+    rows.push(move Row { cells: [styled_cell("RELIANCE", "Helvetica", 10.0, black, white, false, 170.0, 0.0), styled_cell("10", "Helvetica", 10.0, black, white, false, 170.0, 0.0), styled_cell("2500.00", "Helvetica", 10.0, black, white, false, 170.0, 0.0)], height: 0.0 })
+    rows.push(move Row { cells: [styled_cell("TCS", "Helvetica", 10.0, black, white, false, 170.0, 0.0), styled_cell("5", "Helvetica", 10.0, black, white, false, 170.0, 0.0), styled_cell("17500.00", "Helvetica", 10.0, black, white, false, 170.0, 0.0)], height: 0.0 })
+    let d = new_doc(MODE_PDF20)
+    let reg = new_registry()
+    let fl = new_flow(595.28, 841.89, 36.0, 559.28, 805.89, 36.0)
+    flow_table(mut fl, mut reg, TableLayout { rows: rows }, false)
+    let pages = finish_flow_pages(mut fl, mut reg, "", false)
+    let fonts = emit_fonts(mut d, mut reg, MODE_PDF20)
+    let specs: Vec<PageSpec> = []
+    for i in 0..pages.len() {
+        let spec = new_page_spec(595.28, 841.89)
+        spec.content = pages[i].clone()
+        spec.fonts = font_res_vec_clone(fonts)
+        specs.push(move spec)
+    }
+    if specs.len() == 0 {
+        specs.push(move new_page_spec(595.28, 841.89))
+    }
+    let pdf = finish_pdf(mut d, FinishOpts { mode: MODE_PDF20, title: "Blood table", author: "", lang: "en-US" }, specs, "")
+    write_pdf(out, pdf, true)?
+}
+
+priv fn run_pdf(tier: str, out: str, compliant: bool) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = resolve_note_path(tier_file(tier))?
+    let base = load_note(path)?
+    let note = prepare_note(base, tier, tier_cached_seed(tier))
+    let opts = RenderOpts { compliant: compliant, watermark: "" }
+    let pdf = render_note(note, opts)?
+    write_pdf(out, pdf, true)?
+}
+
+priv fn run_bench(tier_arg: str, iterations: u64, cache: bool, compliant: bool) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let tiers: Vec<str> = if tier_arg == "all" {
+        ["retail", "active", "hft"]
+    } else {
+        [tier_arg.clone()]
+    }
+    let cache_s = if cache { "cache" } else { "nocache" }
+    let comp_s = if compliant { "comply" } else { "nocomply" }
+    for tier in tiers {
+        let start_ns = std.perf.now_ns()
+        let checksum = bench_generation(tier, iterations, cache, compliant)?
+        let elapsed_ns = std.perf.now_ns() - start_ns
+        let total_ms: f64 = elapsed_ns.to_f64() / 1000000.0
+        let ops: f64 = if elapsed_ns > 0 {
+            iterations.to_f64() * 1000000000.0 / elapsed_ns.to_f64()
+        } else {
+            0.0
+        }
+        std.sys.Stdio.write_out("bench tier=${tier} iters=${iterations} total_ms=${total_ms} ops_per_sec=${ops} checksum=${checksum} ${cache_s} ${comp_s}\n")?
+    }
+    0
+}
+
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Overflow } {
+    if args.len() == 0 {
+        run_minimal("corepdf_minimal.pdf", false)?
+    } else if args[0] == "minimal" {
+        run_minimal(arg_or(args, 1, "corepdf_minimal.pdf"), false)?
+    } else if args[0] == "minimal-a4" {
+        run_minimal(arg_or(args, 1, "corepdf_minimal_a4.pdf"), true)?
+    } else if args[0] == "table" {
+        run_table(arg_or(args, 1, "corepdf_table.pdf"))?
+    } else if args[0] == "pdf" {
+        let tier = arg_or(args, 1, "retail")
+        let out = arg_or(args, 2, "-")
+        let compliant = if args.len() > 3 { args[3] != "nocomply" } else { true }
+        run_pdf(tier, out, compliant)?
+    } else if args[0] == "bench" {
+        let tier = arg_or(args, 1, "all")
+        let iters_s = arg_or(args, 2, "5")
+        let iterations = std.num.parse_u64(iters_s)?
+        let cache = if args.len() > 3 { args[3] != "nocache" } else { true }
+        let compliant = if args.len() > 4 { args[4] != "nocomply" } else { true }
+        run_bench(tier, iterations, cache, compliant)?
+    } else {
+        std.sys.Stdio.eprintln(usage_text())
+        2
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try { dispatch(args)? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: io failure\n")
+                1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("error: malformed input\n")
+                1
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("error: bad json\n")
+                1
+            }
+            std.Overflow { .. } => {
+                std.sys.Stdio.eprintln("error: number out of range\n")
+                1
+            }
+        }
+    }
+}
+
+test "usage" {
+    assert usage_text().starts_with("usage:")
+    assert usage_text().contains("bench")
+}

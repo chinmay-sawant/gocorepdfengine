@@ -1,6 +1,8 @@
 package font
 
 import (
+	"bytes"
+	"encoding/binary"
 	"os"
 	"strings"
 	"testing"
@@ -329,5 +331,106 @@ func TestLoadFromBytesShort(t *testing.T) {
 	_, err := LoadFromBytes([]byte{})
 	if err == nil {
 		t.Error("expected error for empty data")
+	}
+}
+
+func TestResetUsedChars(t *testing.T) {
+	f := &Font{
+		RawData:      []byte{0, 1, 0, 0},
+		cmap:         map[rune]uint16{'A': 36, 'B': 37},
+		glyphMetrics: map[uint16]*Glyph{},
+	}
+	f.AddChars([]rune{'A', 'B'})
+	if len(f.Glyphs) != 2 {
+		t.Fatalf("expected 2 used glyphs, got %d", len(f.Glyphs))
+	}
+
+	f.ResetUsedChars()
+	if f.Glyphs == nil {
+		t.Fatal("Glyphs is nil after ResetUsedChars")
+	}
+	if len(f.Glyphs) != 0 {
+		t.Errorf("expected 0 used glyphs after ResetUsedChars, got %d", len(f.Glyphs))
+	}
+	if len(f.cmap) != 2 {
+		t.Errorf("cmap not preserved by ResetUsedChars, len = %d", len(f.cmap))
+	}
+	if len(f.RawData) != 4 {
+		t.Errorf("RawData not preserved by ResetUsedChars, len = %d", len(f.RawData))
+	}
+
+	f.AddChar('A')
+	if g := f.Glyphs['A']; g == nil || g.GID != 36 {
+		t.Errorf("AddChar after ResetUsedChars: Glyphs['A'] = %v, want GID 36", g)
+	}
+
+	// Registry-wide reset clears every registered font.
+	r := NewRegistry()
+	r.Register("MyFont", f)
+	r.ResetAllUsed()
+	if len(f.Glyphs) != 0 {
+		t.Errorf("ResetAllUsed left %d used glyphs, want 0", len(f.Glyphs))
+	}
+}
+
+func TestBuildCIDToGIDMapTrimmed(t *testing.T) {
+	const gidA = 42
+	f := &Font{cmap: map[rune]uint16{'A': gidA}}
+	f.AddChar('A')
+
+	data := f.BuildCIDToGIDMap()
+	if len(data) != 132 {
+		t.Fatalf("BuildCIDToGIDMap length = %d, want 132 ((65+1)*2)", len(data))
+	}
+	if got := binary.BigEndian.Uint16(data[130:]); got != gidA {
+		t.Errorf("gid of 'A' at offset 130 = %d, want %d", got, gidA)
+	}
+
+	empty := &Font{}
+	if got := empty.BuildCIDToGIDMap(); len(got) != 2 {
+		t.Errorf("empty font BuildCIDToGIDMap length = %d, want 2", len(got))
+	}
+}
+
+func TestGenerateSubsetCacheAndReset(t *testing.T) {
+	path := findLiberationFont()
+	if path == "" {
+		t.Skip("TTF not found, install Liberation fonts")
+	}
+	f, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatalf("LoadFromPath(%q) = %v", path, err)
+	}
+
+	f.AddChars([]rune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"))
+	if err := f.GenerateSubset(); err != nil {
+		t.Fatalf("GenerateSubset: %v", err)
+	}
+	if len(f.SubsetData) == 0 {
+		t.Fatal("SubsetData is empty after GenerateSubset")
+	}
+	first := f.SubsetData
+	firstLen := len(first)
+
+	if err := f.GenerateSubset(); err != nil {
+		t.Fatalf("second GenerateSubset: %v", err)
+	}
+	if !bytes.Equal(f.SubsetData, first) {
+		t.Error("second GenerateSubset returned different bytes for the same used set")
+	}
+	if &f.SubsetData[0] != &first[0] {
+		t.Error("second GenerateSubset rebuilt the subset instead of hitting the cache")
+	}
+	if f.subsetKey == "" {
+		t.Error("subsetKey is empty after GenerateSubset")
+	}
+
+	f.ResetUsedChars()
+	f.AddChar('A')
+	if err := f.GenerateSubset(); err != nil {
+		t.Fatalf("GenerateSubset after ResetUsedChars: %v", err)
+	}
+	if len(f.SubsetData) > firstLen {
+		t.Errorf("subset for only 'A' (%d bytes) is larger than subset for many chars (%d bytes)", len(f.SubsetData), firstLen)
 	}
 }

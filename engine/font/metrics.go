@@ -66,7 +66,16 @@ func (f *Font) ToUnicodeCMap() []byte {
 }
 
 func (f *Font) BuildCIDToGIDMap() []byte {
-	data := make([]byte, 65536*2)
+	maxUsedRune := rune(0)
+	for r := range f.Glyphs {
+		if r > maxUsedRune {
+			maxUsedRune = r
+		}
+	}
+	if maxUsedRune > 65535 {
+		maxUsedRune = 65535
+	}
+	data := make([]byte, (int(maxUsedRune)+1)*2)
 	for r := range f.Glyphs {
 		cid := uint32(r)
 		if cid >= 65536 {

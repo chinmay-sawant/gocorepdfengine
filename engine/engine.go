@@ -17,24 +17,28 @@ import (
 
 func compressData(data []byte) []byte {
 	var buf bytes.Buffer
-	w := zlib.NewWriter(&buf)
+	w, err := zlib.NewWriterLevel(&buf, zlib.BestSpeed)
+	if err != nil {
+		w = zlib.NewWriter(&buf)
+	}
 	w.Write(data)
 	w.Close()
 	return buf.Bytes()
 }
 
 type Config struct {
-	Width    float64
-	Height   float64
-	Font     string
-	FontSize float64
-	Text     string
-	Mode     doc.Mode
-	Lang     string
-	Title    string
-	Author   string
-	Subject  string
-	Creator  string
+	Width        float64
+	Height       float64
+	Font         string
+	FontSize     float64
+	Text         string
+	Mode         doc.Mode
+	Lang         string
+	Title        string
+	Author       string
+	Subject      string
+	Creator      string
+	FontRegistry *font.Registry
 }
 
 type Result struct {
@@ -131,7 +135,12 @@ func Generate(config Config) (Result, error) {
 	}
 
 	if isA4 {
-		reg := font.NewRegistry()
+		reg := config.FontRegistry
+		if reg != nil {
+			reg.ResetAllUsed()
+		} else {
+			reg = font.NewRegistry()
+		}
 		loadedFont, err := reg.RegisterStandardFont(fontName, "")
 		if err != nil {
 			// Fallback: use LiberationSans-Regular directly
@@ -197,15 +206,15 @@ func Generate(config Config) (Result, error) {
 			libName := "LiberationSans-Regular"
 
 			fakeFont := &font.Font{
-				Name:       libName,
-				Flags:      32,
-				FontBBox:   [4]int16{-1000, -1000, 1000, 1000},
+				Name:        libName,
+				Flags:       32,
+				FontBBox:    [4]int16{-1000, -1000, 1000, 1000},
 				ItalicAngle: 0,
-				Ascent:     1000,
-				Descent:    -200,
-				CapHeight:  700,
-				StemV:      80,
-				XHeight:    500,
+				Ascent:      1000,
+				Descent:     -200,
+				CapHeight:   700,
+				StemV:       80,
+				XHeight:     500,
 			}
 
 			d.AddObjectAt(fontFile2ID, &write.Stream{
@@ -220,8 +229,8 @@ func Generate(config Config) (Result, error) {
 		}
 	} else {
 		d.AddObjectAt(fontRef, map[string]interface{}{
-			"/Type":    "/Font",
-			"/Subtype": "/Type1",
+			"/Type":     "/Font",
+			"/Subtype":  "/Type1",
 			"/BaseFont": "/" + fontName,
 		})
 	}
@@ -287,10 +296,10 @@ func Generate(config Config) (Result, error) {
 		d.AddObjectAt(nsRef, nsDict)
 
 		pElem := &structure.StructElem{
-			Type:     structure.S_P,
-			Parent:   elemDocID,
-			PageRef:  pageID,
-			MCID:     0,
+			Type:    structure.S_P,
+			Parent:  elemDocID,
+			PageRef: pageID,
+			MCID:    0,
 		}
 		pElemID := d.AllocID()
 

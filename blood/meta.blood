@@ -1,0 +1,317 @@
+namespace corepdf
+
+pub struct XmpCfg {
+    pub title: str
+    pub author: str
+    pub subject: str
+    pub keywords: str
+    pub creator: str
+    pub producer: str
+    pub pdfa: bool
+    pub pdfua: bool
+    pub date: str
+    pub document_id: str
+    pub instance_id: str
+}
+
+priv fn xml_escape(s: str) -> str {
+    let a = s.replace("&", "&amp;")
+    let b = a.replace("<", "&lt;")
+    let c = b.replace(">", "&gt;")
+    let d = c.replace("\"", "&quot;")
+    let e = d.replace("'", "&apos;")
+    e
+}
+
+priv fn uuid_prefixed(id: str) -> str {
+    if id.len() == 0 {
+        "".clone()
+    } else if id.starts_with("uuid:") {
+        id.clone()
+    } else {
+        "uuid:${id}"
+    }
+}
+
+pub fn xmp_bytes(cfg: XmpCfg) -> Vec<u8> {
+    let title_e = xml_escape(cfg.title)
+    let author_e = xml_escape(cfg.author)
+    let subject_e = xml_escape(cfg.subject)
+    let keywords_e = xml_escape(cfg.keywords)
+    let creator_e = xml_escape(cfg.creator)
+    let producer_e = xml_escape(cfg.producer)
+    let doc_e = xml_escape(uuid_prefixed(cfg.document_id))
+    let inst_e = xml_escape(uuid_prefixed(cfg.instance_id))
+    let b = std.bytes.Bytes.new()
+    b.push_byte(0xEFu8)
+    b.push_byte(0xBBu8)
+    b.push_byte(0xBFu8)
+    b.push_str("<?xpacket begin=\"")
+    b.push_byte(0xEFu8)
+    b.push_byte(0xBBu8)
+    b.push_byte(0xBFu8)
+    b.push_str("\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
+    b.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n")
+    b.push_str("  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n")
+    b.push_str("    <rdf:Description rdf:about=\"\"\n")
+    b.push_str("      xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n")
+    b.push_str("      xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n")
+    b.push_str("      xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"\n")
+    b.push_str("      xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\"")
+    if cfg.pdfa {
+        b.push_str("\n      xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"")
+    }
+    if cfg.pdfua {
+        b.push_str("\n      xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"")
+        b.push_str("\n      xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"")
+    }
+    b.push_str(">\n")
+    b.push_str("      <xmp:CreateDate>${cfg.date}</xmp:CreateDate>\n")
+    b.push_str("      <xmp:ModifyDate>${cfg.date}</xmp:ModifyDate>\n")
+    b.push_str("      <xmp:MetadataDate>${cfg.date}</xmp:MetadataDate>\n")
+    b.push_str("      <xmp:CreatorTool>${creator_e}</xmp:CreatorTool>\n")
+    b.push_str("      <dc:format>application/pdf</dc:format>\n")
+    if cfg.title.len() > 0 {
+        b.push_str("      <dc:title>\n")
+        b.push_str("        <rdf:Alt>\n")
+        b.push_str("          <rdf:li xml:lang=\"x-default\">${title_e}</rdf:li>\n")
+        b.push_str("        </rdf:Alt>\n")
+        b.push_str("      </dc:title>\n")
+    }
+    if cfg.author.len() > 0 {
+        b.push_str("      <dc:creator>\n")
+        b.push_str("        <rdf:Seq>\n")
+        b.push_str("          <rdf:li>${author_e}</rdf:li>\n")
+        b.push_str("        </rdf:Seq>\n")
+        b.push_str("      </dc:creator>\n")
+    }
+    if cfg.subject.len() > 0 {
+        b.push_str("      <dc:description>\n")
+        b.push_str("        <rdf:Alt>\n")
+        b.push_str("          <rdf:li xml:lang=\"x-default\">${subject_e}</rdf:li>\n")
+        b.push_str("        </rdf:Alt>\n")
+        b.push_str("      </dc:description>\n")
+    }
+    if cfg.keywords.len() > 0 {
+        b.push_str("      <pdf:Keywords>${keywords_e}</pdf:Keywords>\n")
+    }
+    b.push_str("      <pdf:Producer>${producer_e}</pdf:Producer>\n")
+    b.push_str("      <xmpMM:DocumentID>${doc_e}</xmpMM:DocumentID>\n")
+    b.push_str("      <xmpMM:InstanceID>${inst_e}</xmpMM:InstanceID>\n")
+    if cfg.pdfa {
+        b.push_str("      <pdfaid:part>4</pdfaid:part>\n")
+        b.push_str("      <pdfaid:rev>2020</pdfaid:rev>\n")
+    }
+    if cfg.pdfua {
+        b.push_str("      <pdfuaid:part>2</pdfuaid:part>\n")
+        b.push_str("      <pdfuaid:rev>2024</pdfuaid:rev>\n")
+        b.push_str("      <pdfaExtension:schemas>\n")
+        b.push_str("        <rdf:Bag>\n")
+        b.push_str("          <rdf:li rdf:parseType=\"Resource\">\n")
+        b.push_str("            <pdfaExtension:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaExtension:namespaceURI>\n")
+        b.push_str("            <pdfaExtension:prefix>pdfuaid</pdfaExtension:prefix>\n")
+        b.push_str("            <pdfaExtension:property>\n")
+        b.push_str("              <rdf:Seq>\n")
+        b.push_str("                <rdf:li rdf:parseType=\"Resource\">\n")
+        b.push_str("                  <pdfaExtension:name>part</pdfaExtension:name>\n")
+        b.push_str("                  <pdfaExtension:valueType>Integer</pdfaExtension:valueType>\n")
+        b.push_str("                  <pdfaExtension:category>internal</pdfaExtension:category>\n")
+        b.push_str("                  <pdfaExtension:description>Part of PDF UA standard</pdfaExtension:description>\n")
+        b.push_str("                </rdf:li>\n")
+        b.push_str("                <rdf:li rdf:parseType=\"Resource\">\n")
+        b.push_str("                  <pdfaExtension:name>rev</pdfaExtension:name>\n")
+        b.push_str("                  <pdfaExtension:valueType>Integer</pdfaExtension:valueType>\n")
+        b.push_str("                  <pdfaExtension:category>internal</pdfaExtension:category>\n")
+        b.push_str("                  <pdfaExtension:description>Revision of PDF UA standard</pdfaExtension:description>\n")
+        b.push_str("                </rdf:li>\n")
+        b.push_str("              </rdf:Seq>\n")
+        b.push_str("            </pdfaExtension:property>\n")
+        b.push_str("          </rdf:li>\n")
+        b.push_str("        </rdf:Bag>\n")
+        b.push_str("      </pdfaExtension:schemas>\n")
+    }
+    b.push_str("    </rdf:Description>\n")
+    b.push_str("  </rdf:RDF>\n")
+    b.push_str("</x:xmpmeta>\n")
+    let pad_start = b.len()
+    while b.len() < pad_start + 2048 {
+        let k: u64 = 0
+        while k < 80 {
+            b.push_byte(32u8)
+            k += 1
+        }
+        b.push_byte(10u8)
+    }
+    b.truncate(pad_start + 2048)
+    b.push_str("<?xpacket end=\"w\"?>")
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn add_xmp_obj(mut d: PdfDoc, cfg: XmpCfg) -> u64 {
+    add_stream_obj(mut d, "/Type /Metadata /Subtype /XML".clone(), xmp_bytes(cfg), false)
+}
+
+pub fn now_iso8601() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall()).clone()
+}
+
+@overflow(wrap)
+priv fn splitmix_next(mut state: u64) -> u64 {
+    state += 0x9E3779B97F4A7C15u64
+    let z0 = state
+    let z1 = (z0 ^ (z0 >> 30)) * 0xBF58476D1CE4E5B9u64
+    let z2 = (z1 ^ (z1 >> 27)) * 0x94D049BB133111EBu64
+    z2 ^ (z2 >> 31)
+}
+
+@overflow(wrap)
+pub fn uuid_from(seed: u64) -> str {
+    let state = seed
+    let a0 = splitmix_next(mut state)
+    let b0 = splitmix_next(mut state)
+    let a = (a0 & ~0x000000000000F000u64) | 0x0000000000004000u64
+    let b = (b0 & ~0xC000000000000000u64) | 0x8000000000000000u64
+    let s = "".clone()
+    std.text.push_hex_u64(mut s, a >> 32, 8)
+    s.push("-")
+    std.text.push_hex_u64(mut s, (a >> 16) & 0xFFFFu64, 4)
+    s.push("-")
+    std.text.push_hex_u64(mut s, a & 0xFFFFu64, 4)
+    s.push("-")
+    std.text.push_hex_u64(mut s, b >> 48, 4)
+    s.push("-")
+    std.text.push_hex_u64(mut s, b & 0xFFFFFFFFFFFFu64, 12)
+    s
+}
+
+priv fn bytes_contain(hay: Vec<u8>, needle: str) -> bool {
+    let n = std.bytes.of_str(needle)
+    if n.len() == 0 {
+        return true
+    }
+    if n.len() > hay.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i + n.len() <= hay.len() {
+        let j: u64 = 0
+        let matched = true
+        while j < n.len() {
+            if hay[i + j] != n[j] {
+                matched = false
+            }
+            j += 1
+        }
+        if matched {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn sample_cfg(pdfa: bool, pdfua: bool) -> XmpCfg {
+    XmpCfg {
+        title: "A & B".clone(),
+        author: "Jane Doe".clone(),
+        subject: "Quarterly".clone(),
+        keywords: "alpha, beta".clone(),
+        creator: "Creator & Co".clone(),
+        producer: "Producer > X".clone(),
+        pdfa: pdfa,
+        pdfua: pdfua,
+        date: "2026-01-02T03:04:05Z".clone(),
+        document_id: "11111111-2222-4333-8444-555555555555".clone(),
+        instance_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".clone()
+    }
+}
+
+test "xmp pdfa only" {
+    let bs = xmp_bytes(sample_cfg(true, false))
+    assert bs.len() == 3572
+    assert bs[0].to_u64() == 239
+    assert bs[1].to_u64() == 187
+    assert bs[2].to_u64() == 191
+    assert bytes_contain(bs, "id=\"W5M0MpCehiHzreSzNTczkc9d\"")
+    assert bytes_contain(bs, "<pdfaid:part>4</pdfaid:part>")
+    assert bytes_contain(bs, "<pdfaid:rev>2020</pdfaid:rev>")
+    assert bytes_contain(bs, "pdfuaid:part") == false
+    assert bytes_contain(bs, "pdfaExtension:schemas") == false
+    assert bytes_contain(bs, "xmlns:pdfuaid") == false
+}
+
+test "xmp pdfua only" {
+    let bs = xmp_bytes(sample_cfg(false, true))
+    assert bs.len() == 4881
+    assert bytes_contain(bs, "<pdfuaid:part>2</pdfuaid:part>")
+    assert bytes_contain(bs, "<pdfuaid:rev>2024</pdfuaid:rev>")
+    assert bytes_contain(bs, "<pdfaExtension:schemas>")
+    assert bytes_contain(bs, "<pdfaExtension:name>part</pdfaExtension:name>")
+    assert bytes_contain(bs, "<pdfaid:part>") == false
+    assert bytes_contain(bs, "xmlns:pdfaid") == false
+}
+
+test "xmp escapes ids and dates" {
+    let bs = xmp_bytes(sample_cfg(true, true))
+    assert bs.len() == 5005
+    assert bytes_contain(bs, "<xmp:CreateDate>2026-01-02T03:04:05Z</xmp:CreateDate>")
+    assert bytes_contain(bs, "<xmp:MetadataDate>2026-01-02T03:04:05Z</xmp:MetadataDate>")
+    assert bytes_contain(bs, "A &amp; B")
+    assert bytes_contain(bs, "Creator &amp; Co")
+    assert bytes_contain(bs, "Producer &gt; X")
+    assert bytes_contain(bs, "<xmpMM:DocumentID>uuid:11111111-2222-4333-8444-555555555555</xmpMM:DocumentID>")
+    assert bytes_contain(bs, "<xmpMM:InstanceID>uuid:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</xmpMM:InstanceID>")
+    assert bytes_contain(bs, "<?xpacket end=\"w\"?>")
+}
+
+test "xmp empty optionals" {
+    let cfg = XmpCfg {
+        title: "".clone(),
+        author: "".clone(),
+        subject: "".clone(),
+        keywords: "".clone(),
+        creator: "gocorepdfengine".clone(),
+        producer: "gocorepdfengine".clone(),
+        pdfa: false,
+        pdfua: false,
+        date: "2026-01-02T03:04:05Z".clone(),
+        document_id: "uuid:11111111-2222-4333-8444-555555555555".clone(),
+        instance_id: "uuid:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".clone()
+    }
+    let bs = xmp_bytes(cfg)
+    assert bytes_contain(bs, "<dc:title>") == false
+    assert bytes_contain(bs, "<dc:creator>") == false
+    assert bytes_contain(bs, "<dc:description>") == false
+    assert bytes_contain(bs, "<pdf:Keywords>") == false
+    assert bytes_contain(bs, "<pdfaid:part>") == false
+    assert bytes_contain(bs, "<xmpMM:DocumentID>uuid:11111111-2222-4333-8444-555555555555</xmpMM:DocumentID>")
+}
+
+test "xmp object" {
+    let d = new_doc(2)
+    let id = add_xmp_obj(mut d, sample_cfg(true, false))
+    assert id == 1
+    assert d.objects[0].dict.contains("/Type /Metadata")
+    assert d.objects[0].dict.contains("/Subtype /XML")
+    assert d.objects[0].compress == false
+    assert d.objects[0].stream.len() > 2500
+}
+
+test "uuid from seed" {
+    let u = uuid_from(42)
+    assert u.len() == 36
+    assert u == uuid_from(42)
+    assert u != uuid_from(43)
+    assert u.byte(8).to_u64() == 45
+    assert u.byte(14).to_u64() == 52
+    let v = u.byte(19).to_u64()
+    assert v == 56 || v == 57 || v == 97 || v == 98
+}
+
+test "now iso8601 fixed clock" {
+    provide { std.sys.Clock.Fixed } {
+        let s = now_iso8601()
+        assert s.len() == 20
+        assert s.contains("1970-01-01T00:00:00")
+    }
+}

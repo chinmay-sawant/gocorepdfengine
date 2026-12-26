@@ -1,0 +1,250 @@
+namespace corepdf
+
+pub fn new_doc(mode: u64) -> PdfDoc {
+    PdfDoc { mode: mode, next_id: 1, catalog_id: 0, pages_id: 0, objects: [] }
+}
+
+pub fn alloc_id(mut d: PdfDoc) -> u64 {
+    let id = d.next_id
+    d.next_id += 1
+    id
+}
+
+pub fn add_obj(mut d: PdfDoc, dict: str) -> u64 {
+    let id = alloc_id(mut d)
+    d.objects.push(move PdfObj { id: id, dict: dict.clone(), stream: [], is_stream: false, compress: false })
+    id
+}
+
+pub fn add_obj_at(mut d: PdfDoc, id: u64, dict: str) -> u64 {
+    d.objects.push(move PdfObj { id: id, dict: dict.clone(), stream: [], is_stream: false, compress: false })
+    if id >= d.next_id {
+        d.next_id = id + 1
+    }
+    id
+}
+
+pub fn add_stream_obj(mut d: PdfDoc, dict: str, move stream: Vec<u8>, compress: bool) -> u64 {
+    let id = alloc_id(mut d)
+    d.objects.push(move PdfObj { id: id, dict: dict.clone(), stream: stream, is_stream: true, compress: compress })
+    id
+}
+
+pub fn add_stream_obj_at(mut d: PdfDoc, id: u64, dict: str, move stream: Vec<u8>, compress: bool) -> u64 {
+    d.objects.push(move PdfObj { id: id, dict: dict.clone(), stream: stream, is_stream: true, compress: compress })
+    if id >= d.next_id {
+        d.next_id = id + 1
+    }
+    id
+}
+
+pub fn has_mode(d: PdfDoc, mode: u64) -> bool {
+    (d.mode & mode) != 0
+}
+
+pub fn build_pdf(d: PdfDoc) -> Vec<u8> {
+    let ids: Vec<u64> = []
+    let mut_max: u64 = 0
+    for o in d.objects {
+        ids.push(o.id)
+        if o.id > mut_max {
+            mut_max = o.id
+        }
+    }
+    ids.sort()
+    let mut_est: u64 = 1024
+    for o in d.objects {
+        mut_est = mut_est + o.dict.len() + o.stream.len() + 128
+    }
+    let out = std.bytes.Bytes.with_capacity(mut_est)
+    out.push_str("%PDF-2.0\n%")
+    let hi_byte: u8 = 128
+    out.push_byte(hi_byte)
+    out.push_byte(hi_byte)
+    out.push_byte(hi_byte)
+    out.push_byte(hi_byte)
+    out.push_str("\n")
+    let emit_ids: Vec<u64> = []
+    let emit_offs: Vec<u64> = []
+    for oid in ids {
+        let idx: u64 = 0
+        let found: bool = false
+        for i in 0..d.objects.len() {
+            if found == false && d.objects[i].id == oid {
+                idx = i
+                found = true
+            }
+        }
+        emit_ids.push(oid)
+        emit_offs.push(out.len())
+        let head = "${oid} 0 obj\n".clone()
+        out.push_str(head.clone())
+        if d.objects[idx].is_stream {
+            let final_bytes: Vec<u8> = if d.objects[idx].compress {
+                std.compress.deflate.deflate_zlib_level(d.objects[idx].stream.view_of(), 1)
+            } else {
+                d.objects[idx].stream.clone()
+            }
+            let flen: u64 = final_bytes.len()
+            let inner = d.objects[idx].dict.clone()
+            if inner.len() > 0 {
+                inner.push(" ")
+            }
+            inner.push("/Length ${flen}")
+            if d.objects[idx].compress {
+                inner.push(" /Filter /FlateDecode")
+            }
+            out.push_str("<< ")
+            out.push_str(inner.clone())
+            out.push_str(" >>\nstream\n")
+            out.push_bytes(final_bytes)
+            out.push_str("\nendstream\nendobj\n")
+        } else {
+            out.push_str("<< ")
+            out.push_str(d.objects[idx].dict.clone())
+            out.push_str(" >>\nendobj\n")
+        }
+    }
+    let xref_off: u64 = out.len()
+    let size: u64 = mut_max + 1
+    let xref_head = "xref\n0 ${size}\n".clone()
+    out.push_str(xref_head.clone())
+    for cur in 0..size {
+        let mut_off: u64 = 0
+        for j in 0..emit_ids.len() {
+            if emit_ids[j] == cur {
+                mut_off = emit_offs[j]
+            }
+        }
+        let padded = w_pad10(mut_off)
+        if cur == 0 {
+            out.push_str("${padded} 65535 f \n")
+        } else {
+            out.push_str("${padded} 00000 n \n")
+        }
+    }
+    let trailer_id = "<c55c5898dcdbf0678c0f2f7a7a525a62e5912e82c8aec6f1f520e05baed0ed56>".clone()
+    out.push_str("trailer\n")
+    out.push_str("<< /Size ${size} /Root ${d.catalog_id} 0 R /ID [${trailer_id} ${trailer_id}] >>\n")
+    out.push_str("startxref\n${xref_off}\n%%EOF")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn doc_count_sub(s: str, needle: str) -> u64 {
+    let count: u64 = 0
+    let from: u64 = 0
+    while from < s.len() {
+        let at = s.find_from(needle.clone(), from) ?? s.len()
+        if at >= s.len() {
+            from = s.len()
+        } else {
+            count = count + 1
+            from = at + needle.len()
+        }
+    }
+    count
+}
+
+priv fn doc_find_bytes(hay: Vec<u8>, needle: Vec<u8>) -> u64 {
+    let at: u64 = 999999
+    let i: u64 = 0
+    while i + needle.len() <= hay.len() {
+        let matched: bool = true
+        for j in 0..needle.len() {
+            if hay[i + j] != needle[j] {
+                matched = false
+            }
+        }
+        if matched == true && at == 999999 {
+            at = i
+        }
+        i = i + 1
+    }
+    at
+}
+
+priv fn doc_xref_off(hay: Vec<u8>, oid: u64) -> u64 {
+    let x: u64 = doc_find_bytes(hay, std.bytes.of_str("xref\n".clone()))
+    let pos: u64 = x + 5
+    let done: bool = false
+    for i in pos..hay.len() {
+        if done == false && hay[i].to_u64() == 10 {
+            pos = i + 1
+            done = true
+        }
+    }
+    pos = pos + oid * 20
+    let end: u64 = pos + 10
+    let v: u64 = 0
+    let i: u64 = pos
+    while i < end {
+        v = v * 10 + (hay[i].to_u64() - 48)
+        i = i + 1
+    }
+    v
+}
+
+test "doc_build_xref_trailer" {
+    let d = new_doc(1)
+    assert has_mode(d, MODE_PDF20)
+    assert has_mode(d, MODE_PDFA4) == false
+    d.catalog_id = 3
+    add_obj_at(mut d, 3, "/Type /Catalog /Pages 2 0 R".clone())
+    add_obj_at(mut d, 1, "/Type /Font /Subtype /Type1 /BaseFont /Helvetica".clone())
+    add_stream_obj_at(mut d, 2, "".clone(), std.bytes.of_str("BT ET".clone()), false)
+    let pdf = build_pdf(d)
+    assert pdf[10].to_u64() == 128
+    assert pdf[11].to_u64() == 128
+    assert pdf[12].to_u64() == 128
+    assert pdf[13].to_u64() == 128
+    assert pdf[14].to_u64() == 10
+    let s = std.text.from_utf8_lossy(pdf.clone())
+    assert s.starts_with("%PDF-2.0\n%")
+    for oid in 1..4 {
+        let off = doc_xref_off(pdf, oid)
+        let expect = doc_find_bytes(pdf, std.bytes.of_str("${oid} 0 obj\n".clone()))
+        assert off == expect
+        assert off > 0
+    }
+    let p1 = s.find("1 0 obj\n".clone()) ?? 999999
+    let p2 = s.find("2 0 obj\n".clone()) ?? 999999
+    let p3 = s.find("3 0 obj\n".clone()) ?? 999999
+    assert p1 < p2
+    assert p2 < p3
+    assert s.contains("<< /Length 5 >>".clone())
+    assert s.contains("BT ET".clone())
+    assert s.contains("/Root 3 0 R".clone())
+    assert s.contains("/Size 4".clone())
+    assert doc_count_sub(s.clone(), "<c55c5898dcdbf0678c0f2f7a7a525a62e5912e82c8aec6f1f520e05baed0ed56>".clone()) == 2
+    assert s.ends_with("%%EOF".clone())
+    let sx = s.find("startxref\n".clone()) ?? 0
+    assert doc_xref_off(pdf, 1) > 0
+    assert sx > p3
+}
+
+test "doc_alloc_and_modes" {
+    let d = new_doc(MODE_PDF20 | MODE_EMBED_FONTS)
+    assert alloc_id(mut d) == 1
+    assert alloc_id(mut d) == 2
+    assert has_mode(d, MODE_EMBED_FONTS)
+    assert has_mode(d, MODE_PDFA4) == false
+    let id3 = add_obj(mut d, "/Type /Page".clone())
+    assert id3 == 3
+    let id4 = add_stream_obj(mut d, "".clone(), std.bytes.of_str("x".clone()), true)
+    assert id4 == 4
+    assert d.objects.len() == 2
+    add_obj_at(mut d, 20, "/Late".clone())
+    assert alloc_id(mut d) == 21
+}
+
+test "doc_build_compressed_stream" {
+    let d = new_doc(1)
+    d.catalog_id = 1
+    add_stream_obj_at(mut d, 1, "/Type /Metadata".clone(), std.bytes.of_str("hello hello hello".clone()), true)
+    let pdf = build_pdf(d)
+    let s = std.text.from_utf8_lossy(pdf.clone())
+    assert s.contains("/Filter /FlateDecode".clone())
+    assert s.contains("/Length ".clone())
+    assert s.contains("/Root 1 0 R".clone())
+    assert doc_xref_off(pdf, 1) == doc_find_bytes(pdf, std.bytes.of_str("1 0 obj\n".clone()))
+}

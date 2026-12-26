@@ -1,0 +1,330 @@
+namespace corepdf
+
+pub struct StructElem {
+    pub ty: str
+    pub parent: u64
+    pub kid_refs: Vec<u64>
+    pub mcids: Vec<u64>
+    pub objrs: Vec<u64>
+    pub page_id: u64
+    pub page_index: i64
+    pub alt: str
+    pub title: str
+}
+
+pub struct StructManager {
+    pub enabled: bool
+    pub ns_id: u64
+    pub root_id: u64
+    pub pt_id: u64
+    pub doc_id: u64
+    pub next_id: u64
+    pub elems: Vec<StructElem>
+    pub elem_ids: Vec<u64>
+    pub page_mcids: Vec<Vec<u64>>
+    pub page_elems: Vec<Vec<u64>>
+}
+
+pub fn new_struct_manager(enabled: bool, mut d: PdfDoc) -> StructManager {
+    let ns_id: u64 = 0
+    let root_id: u64 = 0
+    let pt_id: u64 = 0
+    let doc_id: u64 = 0
+    if enabled {
+        ns_id = alloc_id(mut d)
+        root_id = alloc_id(mut d)
+        pt_id = alloc_id(mut d)
+        doc_id = alloc_id(mut d)
+    }
+    StructManager { enabled: enabled, ns_id: ns_id, root_id: root_id, pt_id: pt_id, doc_id: doc_id, next_id: d.next_id, elems: [], elem_ids: [], page_mcids: [], page_elems: [] }
+}
+
+pub fn new_elem(ty: str, parent: u64) -> StructElem {
+    StructElem { ty: ty.clone(), parent: parent, kid_refs: [], mcids: [], objrs: [], page_id: 0, page_index: -1, alt: "".clone(), title: "".clone() }
+}
+
+priv fn clone_u64_vec(xs: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+priv fn clone_elem(e: StructElem) -> StructElem {
+    StructElem { ty: e.ty.clone(), parent: e.parent, kid_refs: clone_u64_vec(e.kid_refs), mcids: clone_u64_vec(e.mcids), objrs: clone_u64_vec(e.objrs), page_id: e.page_id, page_index: e.page_index, alt: e.alt.clone(), title: e.title.clone() }
+}
+
+priv fn grow_page_vecs(mut m: StructManager, page: u64) {
+    while m.page_mcids.len() <= page {
+        let empty: Vec<u64> = []
+        m.page_mcids.push(move empty)
+    }
+    while m.page_elems.len() <= page {
+        let inner: Vec<u64> = []
+        m.page_elems.push(move inner)
+    }
+}
+
+priv fn ensure_mcid_slot(mut m: StructManager, page: u64, mcid: u64) {
+    grow_page_vecs(mut m, page)
+    while m.page_mcids[page].len() <= mcid {
+        let n = m.page_mcids[page].len()
+        m.page_mcids[page].push(n)
+    }
+    while m.page_elems[page].len() <= mcid {
+        m.page_elems[page].push(m.doc_id)
+    }
+}
+
+pub fn alloc_mcid(mut m: StructManager, page_index: u64) -> u64 {
+    if !m.enabled {
+        return 0
+    }
+    grow_page_vecs(mut m, page_index)
+    let mcid = m.page_mcids[page_index].len()
+    m.page_mcids[page_index].push(mcid)
+    m.page_elems[page_index].push(m.doc_id)
+    mcid
+}
+
+pub fn add_element(mut m: StructManager, mut d: PdfDoc, elem: StructElem) -> u64 {
+    if !m.enabled {
+        return 0
+    }
+    let id: u64 = 0
+    if elem.ty == "Document" && m.doc_id != 0 && !m.elem_ids.contains(m.doc_id) {
+        id = m.doc_id
+    } else {
+        id = alloc_id(mut d)
+    }
+    m.elems.push(clone_elem(elem))
+    m.elem_ids.push(id)
+    m.next_id = d.next_id
+    if elem.page_index >= 0 {
+        let page = elem.page_index.to_u64()
+        for mcid in elem.mcids {
+            ensure_mcid_slot(mut m, page, mcid)
+            m.page_elems[page][mcid] = id
+        }
+    }
+    id
+}
+
+priv fn elem_dict(m: StructManager, e: StructElem) -> str {
+    let s = "/Type /StructElem".clone()
+    s.push(" /S /")
+    s.push(e.ty.clone())
+    if e.parent > 0 {
+        s.push(" /P ")
+        s.push(ref_str(e.parent))
+    }
+    if e.ty == "Document" && m.ns_id > 0 {
+        s.push(" /NS ")
+        s.push(ref_str(m.ns_id))
+    }
+    if e.page_id > 0 {
+        s.push(" /Pg ")
+        s.push(ref_str(e.page_id))
+    }
+    if !e.alt.is_empty() {
+        s.push(" /Alt ")
+        s.push(pdf_string(e.alt.clone()))
+    }
+    if !e.title.is_empty() {
+        s.push(" /T ")
+        s.push(pdf_string(e.title.clone()))
+    }
+    if e.mcids.len() > 0 || e.kid_refs.len() > 0 || e.objrs.len() > 0 {
+        s.push(" /K [")
+        for mcid in e.mcids {
+            s.push(" ${mcid}")
+        }
+        for kid in e.kid_refs {
+            s.push(" ")
+            s.push(ref_str(kid))
+        }
+        for o in e.objrs {
+            s.push(" << /Type /OBJR /Obj ")
+            s.push(ref_str(o))
+            s.push(" /Pg ")
+            s.push(ref_str(e.page_id))
+            s.push(" >>")
+        }
+        s.push(" ]")
+    }
+    s
+}
+
+pub fn build_structure_objects(m: StructManager) -> Vec<PdfObj> {
+    if !m.enabled {
+        return []
+    }
+    let objs: Vec<PdfObj> = []
+    let ns = "/Type /Namespace /NS ".clone()
+    ns.push(pdf_string("http://iso.org/pdf2/ssn".clone()))
+    objs.push(move PdfObj { id: m.ns_id, dict: ns, stream: [], is_stream: false, compress: false })
+    let root = "/Type /StructTreeRoot /K ".clone()
+    root.push(ref_str(m.doc_id))
+    root.push(" /ParentTree ")
+    root.push(ref_str(m.pt_id))
+    root.push(" /Namespaces [")
+    root.push(ref_str(m.ns_id))
+    root.push("]")
+    objs.push(move PdfObj { id: m.root_id, dict: root, stream: [], is_stream: false, compress: false })
+    let pt = "/Nums [".clone()
+    for p in 0..m.page_mcids.len() {
+        if m.page_mcids[p].len() > 0 {
+            pt.push(" ${p} [")
+            for j in 0..m.page_mcids[p].len() {
+                let eid: u64 = 0
+                if p < m.page_elems.len() {
+                    if j < m.page_elems[p].len() {
+                        eid = m.page_elems[p][j]
+                    }
+                }
+                if eid == 0 {
+                    eid = m.doc_id
+                }
+                pt.push(" ")
+                pt.push(ref_str(eid))
+            }
+            pt.push(" ]")
+        }
+    }
+    pt.push(" ]")
+    objs.push(move PdfObj { id: m.pt_id, dict: pt, stream: [], is_stream: false, compress: false })
+    for i in 0..m.elems.len() {
+        let eid = m.elem_ids[i]
+        let e = clone_elem(m.elems[i])
+        let dict = elem_dict(m, e)
+        objs.push(move PdfObj { id: eid, dict: dict, stream: [], is_stream: false, compress: false })
+    }
+    objs
+}
+
+pub fn catalog_ua_extra(m: StructManager) -> str {
+    if !m.enabled {
+        return "".clone()
+    }
+    let s = "/MarkInfo << /Marked true >> /Lang (en-US) /ViewerPreferences << /DisplayDocTitle true >> /StructTreeRoot ".clone()
+    s.push(ref_str(m.root_id))
+    s.push(" ")
+    s
+}
+
+pub fn page_struct_parents(page_index: u64) -> i64 {
+    page_index.to_i64()
+}
+
+test "structure_disabled" {
+    let d = new_doc(MODE_PDF20)
+    let m = new_struct_manager(false, mut d)
+    assert m.ns_id == 0
+    assert m.root_id == 0
+    assert m.pt_id == 0
+    assert m.doc_id == 0
+    assert alloc_mcid(mut m, 0) == 0
+    assert m.page_mcids.len() == 0
+    assert add_element(mut m, mut d, new_elem("Document".clone(), 0)) == 0
+    assert m.elems.len() == 0
+    assert d.next_id == 1
+    assert build_structure_objects(m).len() == 0
+    assert catalog_ua_extra(m).len() == 0
+}
+
+test "structure_tree" {
+    let d = new_doc(MODE_PDF20 | MODE_PDFUA2)
+    let m = new_struct_manager(true, mut d)
+    assert m.ns_id == 1
+    assert m.root_id == 2
+    assert m.pt_id == 3
+    assert m.doc_id == 4
+    let page_id: u64 = 99
+    let doc_elem = new_elem("Document".clone(), m.root_id)
+    let doc_id = add_element(mut m, mut d, doc_elem)
+    assert doc_id == m.doc_id
+    let h1 = new_elem("H1".clone(), doc_id)
+    h1.page_id = page_id
+    h1.page_index = 0
+    let mcid_h1 = alloc_mcid(mut m, 0)
+    assert mcid_h1 == 0
+    h1.mcids.push(mcid_h1)
+    let h1_id = add_element(mut m, mut d, h1)
+    let tbl = new_elem("Table".clone(), doc_id)
+    let tbl_id = add_element(mut m, mut d, tbl)
+    let tr = new_elem("TR".clone(), tbl_id)
+    let tr_id = add_element(mut m, mut d, tr)
+    let td = new_elem("TD".clone(), tr_id)
+    td.page_id = page_id
+    td.page_index = 0
+    td.alt = "cell".clone()
+    td.title = "t".clone()
+    let mcid_td = alloc_mcid(mut m, 0)
+    assert mcid_td == 1
+    td.mcids.push(mcid_td)
+    let td_id = add_element(mut m, mut d, td)
+    let link = new_elem("Link".clone(), doc_id)
+    link.page_id = page_id
+    link.page_index = 0
+    let mcid_link = alloc_mcid(mut m, 0)
+    assert mcid_link == 2
+    link.mcids.push(mcid_link)
+    link.objrs.push(77)
+    let link_id = add_element(mut m, mut d, link)
+    m.elems[0].kid_refs.push(h1_id)
+    m.elems[2].kid_refs.push(tr_id)
+    m.elems[3].kid_refs.push(td_id)
+    let objs = build_structure_objects(m)
+    assert objs.len() == 9
+    assert objs[0].id == m.ns_id
+    assert objs[0].dict.contains("/Type /Namespace")
+    assert objs[0].dict.contains("/NS (http://iso.org/pdf2/ssn)")
+    assert objs[1].id == m.root_id
+    assert objs[1].dict.contains("/Type /StructTreeRoot")
+    assert objs[1].dict.contains("/K 4 0 R")
+    assert objs[1].dict.contains("/ParentTree 3 0 R")
+    assert objs[1].dict.contains("/Namespaces [1 0 R]")
+    assert objs[2].id == m.pt_id
+    assert objs[2].dict == "/Nums [ 0 [ ${h1_id} 0 R ${td_id} 0 R ${link_id} 0 R ] ]"
+    assert objs[3].id == doc_id
+    assert objs[3].dict.contains("/S /Document")
+    assert objs[3].dict.contains("/P 2 0 R")
+    assert objs[3].dict.contains("/NS 1 0 R")
+    assert objs[3].dict.contains("/K [ ${h1_id} 0 R ]")
+    assert objs[5].dict.contains("/K [ ${tr_id} 0 R ]")
+    assert objs[7].id == td_id
+    assert objs[7].dict.contains("/S /TD")
+    assert objs[7].dict.contains("/P ${tr_id} 0 R")
+    assert objs[7].dict.contains("/Pg 99 0 R")
+    assert objs[7].dict.contains("/Alt (cell)")
+    assert objs[7].dict.contains("/T (t)")
+    assert objs[7].dict.contains("/K [ 1 ]")
+    assert objs[8].id == link_id
+    assert objs[8].dict.contains("/K [ 2 << /Type /OBJR /Obj 77 0 R /Pg 99 0 R >> ]")
+    let extra = catalog_ua_extra(m)
+    assert extra.contains("/MarkInfo << /Marked true >>")
+    assert extra.contains("/Lang (en-US)")
+    assert extra.contains("/ViewerPreferences << /DisplayDocTitle true >>")
+    assert extra.contains("/StructTreeRoot 2 0 R")
+    assert page_struct_parents(3) == 3
+}
+
+test "structure_gap" {
+    let d = new_doc(MODE_PDF20 | MODE_PDFUA2)
+    let m = new_struct_manager(true, mut d)
+    let doc_elem = new_elem("Document".clone(), m.root_id)
+    let doc_id = add_element(mut m, mut d, doc_elem)
+    let td = new_elem("TD".clone(), doc_id)
+    td.page_id = 42
+    td.page_index = 1
+    td.mcids.push(2)
+    let td_id = add_element(mut m, mut d, td)
+    assert m.page_mcids.len() == 2
+    assert m.page_elems[1].len() == 3
+    assert m.page_elems[1][0] == doc_id
+    assert m.page_elems[1][1] == doc_id
+    assert m.page_elems[1][2] == td_id
+    let objs = build_structure_objects(m)
+    assert objs[2].dict == "/Nums [ 1 [ ${doc_id} 0 R ${doc_id} 0 R ${td_id} 0 R ] ]"
+}

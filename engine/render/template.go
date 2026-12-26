@@ -83,17 +83,18 @@ func TemplatePDF(t *model.PDFTemplate, opts Options) ([]byte, error) {
 	}
 
 	return engine.GenerateDocument(engine.DocumentConfig{
-		Width:      pageW,
-		Height:     pageH,
-		Mode:       mode,
-		Title:      docTitle,
-		Author:     "gocorepdfengine",
-		Subject:    docTitle,
-		Creator:    "gocorepdfengine",
-		Lang:       "en-US",
-		Pages:      pages,
-		UsedText:   used,
-		FooterText: footerText,
+		Width:        pageW,
+		Height:       pageH,
+		Mode:         mode,
+		Title:        docTitle,
+		Author:       "gocorepdfengine",
+		Subject:      docTitle,
+		Creator:      "gocorepdfengine",
+		Lang:         "en-US",
+		Pages:        pages,
+		UsedText:     used,
+		FooterText:   footerText,
+		FontRegistry: opts.Registry,
 	})
 }
 
