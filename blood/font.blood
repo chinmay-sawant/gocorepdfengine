@@ -1,0 +1,1051 @@
+namespace corepdf
+
+pub struct FontFace {
+    pub name: str
+    pub units_per_em: u64
+    pub ascent: i64
+    pub descent: i64
+    pub bbox_xmin: i64
+    pub bbox_ymin: i64
+    pub bbox_xmax: i64
+    pub bbox_ymax: i64
+    pub italic_angle: i64
+    pub cap_height: i64
+    pub stem_v: u64
+    pub flags: u64
+    pub num_glyphs: u64
+    pub widths: Map<u32, u64>
+    pub cmap: Map<u32, u32>
+    pub raw: Vec<u8>
+}
+
+pub struct FontRegistry {
+    pub faces: Vec<FontFace>
+    pub res_names: Vec<str>
+    pub used: Vec<Vec<u32>>
+    pub used_sets: Vec<Set<u32>>
+    pub counter: u64
+    pub compressed: Vec<Vec<u8>>
+    pub cidmaps: Vec<Vec<u8>>
+}
+
+// widths is keyed by glyph id, values already scaled to a 1000-unit em.
+// cmap is keyed by codepoint, values are glyph ids.
+
+priv fn font_rd16(data: Vec<u8>, off: u64) -> u64 {
+    if off + 2 > data.len() {
+        return 0
+    }
+    (data[off].to_u64() << 8) | data[off + 1].to_u64()
+}
+
+priv fn font_rd32(data: Vec<u8>, off: u64) -> u64 {
+    if off + 4 > data.len() {
+        return 0
+    }
+    (data[off].to_u64() << 24) | (data[off + 1].to_u64() << 16) | (data[off + 2].to_u64() << 8) | data[off + 3].to_u64()
+}
+
+priv fn font_rdi16(data: Vec<u8>, off: u64) -> i64 {
+    let v = font_rd16(data, off)
+    if v >= 32768 {
+        v.to_i64() - 65536
+    } else {
+        v.to_i64()
+    }
+}
+
+priv fn font_tag_match(data: Vec<u8>, off: u64, tag: str) -> bool {
+    if off + 4 > data.len() || tag.len() != 4 {
+        return false
+    }
+    let i: u64 = 0
+    while i < 4 {
+        if data[off + i] != tag.byte(i) {
+            return false
+        }
+        i = i + 1
+    }
+    true
+}
+
+priv fn font_find_table(data: Vec<u8>, tag: str) -> (u64, u64) {
+    if data.len() < 12 {
+        return (0, 0)
+    }
+    let num: u64 = font_rd16(data, 4)
+    let i: u64 = 0
+    while i < num {
+        let dir: u64 = 12 + i * 16
+        if dir + 16 > data.len() {
+            return (0, 0)
+        }
+        if font_tag_match(data, dir, tag) {
+            let off: u64 = font_rd32(data, dir + 8)
+            let ln: u64 = font_rd32(data, dir + 12)
+            if off + ln > data.len() {
+                return (0, 0)
+            }
+            return (off, ln)
+        }
+        i = i + 1
+    }
+    (0, 0)
+}
+
+priv fn font_scale1000(v: i64, upe: u64) -> i64 {
+    if upe == 0 {
+        return v
+    }
+    (v * 1000) / upe.to_i64()
+}
+
+priv fn font_mod65536(g: i64) -> u64 {
+    let gg: i64 = g
+    while gg < 0 {
+        gg = gg + 65536
+    }
+    while gg >= 65536 {
+        gg = gg - 65536
+    }
+    gg.to_u64()
+}
+
+priv fn font_hex4(v: u64) -> str {
+    let s = "".clone()
+    let pos: u64 = 4
+    while pos > 0 {
+        let idx: u64 = pos - 1
+        let nib: u64 = (v >> (idx * 4)) & 15
+        let cp: u32 = if nib < 10 {
+            48u32 + nib.to_u32()
+        } else {
+            55u32 + nib.to_u32()
+        }
+        s.push_scalar(cp)
+        pos = pos - 1
+    }
+    s
+}
+
+priv fn font_sorted_used(used: Vec<u32>) -> Vec<u32> {
+    let sorted: Vec<u32> = []
+    for x in used {
+        sorted.push(x)
+    }
+    sorted.sort()
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < sorted.len() {
+        let v: u32 = sorted[i]
+        let dup: bool = false
+        if out.len() > 0 {
+            if out[out.len() - 1] == v {
+                dup = true
+            }
+        }
+        if dup == false {
+            out.push(v)
+        }
+        i = i + 1
+    }
+    out
+}
+
+priv fn font_pdf_name(s: str) -> str {
+    let out = "".clone()
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let bad: bool = false
+        if b < 33 {
+            bad = true
+        }
+        if b >= 127 {
+            bad = true
+        }
+        if b == 35 || b == 37 || b == 40 || b == 41 || b == 47 || b == 60 || b == 62 || b == 91 || b == 93 || b == 123 || b == 125 {
+            bad = true
+        }
+        if bad {
+            out.push_scalar(95u32)
+        } else {
+            out.push_scalar(b.to_u32())
+        }
+        i = i + 1
+    }
+    if out.len() == 0 {
+        "Helvetica".clone()
+    } else {
+        out
+    }
+}
+
+priv fn font_standard_basefont(name: str) -> str {
+    let serif: bool = name.contains("Serif") || name.contains("Times")
+    let mono: bool = name.contains("Mono") || name.contains("Courier")
+    let bold: bool = name.contains("Bold")
+    let ital: bool = name.contains("Italic") || name.contains("Oblique")
+    if serif {
+        if bold && ital {
+            return "Times-BoldItalic".clone()
+        }
+        if bold {
+            return "Times-Bold".clone()
+        }
+        if ital {
+            return "Times-Italic".clone()
+        }
+        return "Times-Roman".clone()
+    }
+    let base = if mono {
+        "Courier".clone()
+    } else {
+        "Helvetica".clone()
+    }
+    if bold && ital {
+        let r = base.clone()
+        r.push("-BoldOblique")
+        return r
+    }
+    if bold {
+        let r = base.clone()
+        r.push("-Bold")
+        return r
+    }
+    if ital {
+        let r = base.clone()
+        r.push("-Oblique")
+        return r
+    }
+    base
+}
+
+priv fn font_liberation_name(logical: str) -> str {
+    let fam = if logical.contains("Times") || logical.contains("Serif") {
+        "Serif".clone()
+    } else if logical.contains("Courier") || logical.contains("Mono") {
+        "Mono".clone()
+    } else {
+        "Sans".clone()
+    }
+    let bold: bool = logical.contains("Bold")
+    let ital: bool = logical.contains("Italic") || logical.contains("Oblique")
+    let suffix = if bold && ital {
+        "BoldItalic".clone()
+    } else if bold {
+        "Bold".clone()
+    } else if ital {
+        "Italic".clone()
+    } else {
+        "Regular".clone()
+    }
+    let out = "Liberation".clone()
+    out.push(fam.clone())
+    out.push("-")
+    out.push(suffix.clone())
+    out
+}
+
+priv fn font_is_standard_logical(s: str) -> bool {
+    s.starts_with("Helvetica") || s.starts_with("Times") || s.starts_with("Courier")
+}
+
+priv fn font_find_face(r: FontRegistry, font: str) -> i64 {
+    let i: u64 = 0
+    while i < r.faces.len() {
+        let fname = r.faces[i].name.clone()
+        let rname = if i < r.res_names.len() {
+            r.res_names[i].clone()
+        } else {
+            "".clone()
+        }
+        if fname == font || rname == font {
+            return i.to_i64()
+        }
+        if font_is_standard_logical(font) {
+            if font_liberation_name(font) == fname {
+                return i.to_i64()
+            }
+            if font_standard_basefont(fname) == font {
+                return i.to_i64()
+            }
+        }
+        i = i + 1
+    }
+    -1
+}
+
+priv fn font_stem_v_for(name: str, stem: u64) -> u64 {
+    if stem != 0 {
+        return stem
+    }
+    if name.contains("Bold") {
+        85
+    } else {
+        50
+    }
+}
+
+priv fn font_default_width(face: FontFace) -> u64 {
+    let w: u64 = match face.widths.lookup(0) {
+        .Some(v) => v,
+        .None => 1000
+    }
+    w
+}
+
+priv fn font_cmap_subtable(data: Vec<u8>, cmap_off: u64, cmap_len: u64, want_format: u64) -> (u64, u64) {
+    if cmap_len < 4 {
+        return (0, 0)
+    }
+    let num: u64 = font_rd16(data, cmap_off + 2)
+    let best_score: u64 = 0
+    let best_off: u64 = 0
+    let best_len: u64 = 0
+    let i: u64 = 0
+    while i < num {
+        let rec: u64 = cmap_off + 4 + i * 8
+        if rec + 8 > cmap_off + cmap_len {
+            break
+        }
+        let plat: u64 = font_rd16(data, rec)
+        let enc: u64 = font_rd16(data, rec + 2)
+        let rel: u64 = font_rd32(data, rec + 4)
+        if rel + 2 <= cmap_len {
+            let fmt: u64 = font_rd16(data, cmap_off + rel)
+            if fmt == want_format {
+                let score: u64 = if plat == 3 && enc == 10 {
+                    40
+                } else if plat == 3 && enc == 1 {
+                    35
+                } else if plat == 0 {
+                    30
+                } else if plat == 3 {
+                    20
+                } else {
+                    10
+                }
+                if score > best_score {
+                    best_score = score
+                    best_off = cmap_off + rel
+                    if want_format == 12 {
+                        best_len = font_rd32(data, cmap_off + rel + 4)
+                    } else {
+                        best_len = font_rd16(data, cmap_off + rel + 2)
+                    }
+                    if best_len > cmap_len - rel {
+                        best_len = cmap_len - rel
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    (best_off, best_len)
+}
+
+priv fn font_parse_cmap12(data: Vec<u8>, off: u64, ln: u64, mut cmap: Map<u32, u32>) -> bool {
+    if ln < 16 {
+        return false
+    }
+    let groups: u64 = font_rd32(data, off + 12)
+    let inserted: bool = false
+    let i: u64 = 0
+    while i < groups {
+        let goff: u64 = off + 16 + i * 12
+        if goff + 12 > off + ln {
+            break
+        }
+        let start: u64 = font_rd32(data, goff)
+        let end: u64 = font_rd32(data, goff + 4)
+        let sgid: u64 = font_rd32(data, goff + 8)
+        if end >= start && end - start <= 700000 {
+            let c: u64 = start
+            while c <= end {
+                let gm: u64 = font_mod65536((sgid + (c - start)).to_i64())
+                if gm != 0 {
+                    cmap.insert(c.to_u32(), gm.to_u32())
+                    inserted = true
+                }
+                c = c + 1
+            }
+        }
+        i = i + 1
+    }
+    inserted
+}
+
+priv fn font_parse_cmap4(data: Vec<u8>, off: u64, ln: u64, mut cmap: Map<u32, u32>) -> bool {
+    if ln < 14 {
+        return false
+    }
+    let seg: u64 = font_rd16(data, off + 6) / 2
+    if seg == 0 {
+        return false
+    }
+    let need: u64 = 14 + 2 + seg * 8
+    if ln < need {
+        return false
+    }
+    let inserted: bool = false
+    let si: u64 = 0
+    while si < seg {
+        let end_off: u64 = off + 14 + si * 2
+        let start_off: u64 = off + 16 + seg * 2 + si * 2
+        let delta_off: u64 = off + 16 + seg * 4 + si * 2
+        let range_entry: u64 = off + 16 + seg * 6 + si * 2
+        let startc: u64 = font_rd16(data, start_off)
+        let endc: u64 = font_rd16(data, end_off)
+        let delta: i64 = font_rdi16(data, delta_off)
+        let ro: u64 = font_rd16(data, range_entry)
+        if startc != 65535 && endc != 65535 && startc <= endc {
+            let c: u64 = startc
+            while c <= endc {
+                let gid: u64 = font_mod65536(c.to_i64() + delta)
+                if ro != 0 {
+                    let goff: u64 = range_entry + ro + (c - startc) * 2
+                    if goff + 2 <= off + ln {
+                        let g0: u64 = font_rd16(data, goff)
+                        if g0 != 0 {
+                            gid = font_mod65536(g0.to_i64() + delta)
+                        } else {
+                            gid = 0
+                        }
+                    } else {
+                        gid = 0
+                    }
+                }
+                if gid != 0 {
+                    cmap.insert(c.to_u32(), gid.to_u32())
+                    inserted = true
+                }
+                c = c + 1
+            }
+        }
+        si = si + 1
+    }
+    inserted
+}
+
+pub fn font_from_bytes(name: str, move data: Vec<u8>) -> FontFace fails { std.Malformed } {
+    if data.len() < 12 {
+        fail std.Malformed { at: 0 }
+    }
+    let sfv: u64 = font_rd32(data, 0)
+    let otto: u64 = 1330926671
+    if sfv != 65536 && sfv != otto {
+        fail std.Malformed { at: 0 }
+    }
+    let head = font_find_table(data, "head".clone())
+    if head.1 < 54 {
+        fail std.Malformed { at: 0 }
+    }
+    let units_per_em: u64 = font_rd16(data, head.0 + 18)
+    if units_per_em == 0 {
+        fail std.Malformed { at: 18 }
+    }
+    let bbox_xmin: i64 = font_rdi16(data, head.0 + 36)
+    let bbox_ymin: i64 = font_rdi16(data, head.0 + 38)
+    let bbox_xmax: i64 = font_rdi16(data, head.0 + 40)
+    let bbox_ymax: i64 = font_rdi16(data, head.0 + 42)
+    let maxp = font_find_table(data, "maxp".clone())
+    if maxp.1 < 6 {
+        fail std.Malformed { at: 0 }
+    }
+    let num_glyphs: u64 = font_rd16(data, maxp.0 + 4)
+    let hhea = font_find_table(data, "hhea".clone())
+    if hhea.1 < 36 {
+        fail std.Malformed { at: 0 }
+    }
+    let ascent: i64 = font_rdi16(data, hhea.0 + 4)
+    let descent: i64 = font_rdi16(data, hhea.0 + 6)
+    let num_h_metrics: u64 = font_rd16(data, hhea.0 + 34)
+    let hmtx = font_find_table(data, "hmtx".clone())
+    if hmtx.1 < 2 {
+        fail std.Malformed { at: 0 }
+    }
+    let widths: Map<u32, u64> = Map.new()
+    let num_h: u64 = if num_h_metrics == 0 {
+        num_glyphs
+    } else {
+        num_h_metrics
+    }
+    let last_adv: u64 = 0
+    let gi: u64 = 0
+    while gi < num_glyphs {
+        let adv: u64 = last_adv
+        if gi < num_h {
+            let o: u64 = hmtx.0 + gi * 4
+            if o + 2 <= hmtx.0 + hmtx.1 {
+                adv = font_rd16(data, o)
+                last_adv = adv
+            }
+        }
+        let scaled: u64 = (adv * 1000 + units_per_em / 2) / units_per_em
+        widths.insert(gi.to_u32(), scaled)
+        gi = gi + 1
+    }
+    let cmap_tbl = font_find_table(data, "cmap".clone())
+    if cmap_tbl.1 < 4 {
+        fail std.Malformed { at: cmap_tbl.0 }
+    }
+    let cmap: Map<u32, u32> = Map.new()
+    let got_cmap: bool = false
+    let sub12 = font_cmap_subtable(data, cmap_tbl.0, cmap_tbl.1, 12)
+    if sub12.1 > 0 {
+        got_cmap = font_parse_cmap12(data, sub12.0, sub12.1, mut cmap)
+    }
+    if got_cmap == false {
+        let sub4 = font_cmap_subtable(data, cmap_tbl.0, cmap_tbl.1, 4)
+        if sub4.1 > 0 {
+            got_cmap = font_parse_cmap4(data, sub4.0, sub4.1, mut cmap)
+        }
+    }
+    if cmap.len() == 0 {
+        fail std.Malformed { at: cmap_tbl.0 }
+    }
+    let cap_height: i64 = ascent * 7 / 10
+    let flags: u64 = 0
+    let os2 = font_find_table(data, "OS/2".clone())
+    if os2.1 >= 86 {
+        flags = flags | 4
+        let fssel: u64 = font_rd16(data, os2.0 + 62)
+        if (fssel & 1) != 0 {
+            flags = flags | 1
+        }
+        if (fssel & 8) != 0 {
+            flags = flags | 2
+        }
+        if (fssel & 32) != 0 {
+            flags = flags | 32
+        }
+        let ver: u64 = font_rd16(data, os2.0)
+        if ver >= 2 && os2.1 >= 90 {
+            let capv: i64 = font_rdi16(data, os2.0 + 88)
+            if capv > 0 {
+                cap_height = capv
+            }
+        }
+    }
+    let italic_angle: i64 = 0
+    let post = font_find_table(data, "post".clone())
+    if post.1 >= 8 {
+        italic_angle = font_rdi16(data, post.0 + 4)
+    }
+    let stem_v: u64 = font_stem_v_for(name, 0)
+    FontFace {
+        name: name.clone(),
+        units_per_em: units_per_em,
+        ascent: ascent,
+        descent: descent,
+        bbox_xmin: bbox_xmin,
+        bbox_ymin: bbox_ymin,
+        bbox_xmax: bbox_xmax,
+        bbox_ymax: bbox_ymax,
+        italic_angle: italic_angle,
+        cap_height: cap_height,
+        stem_v: stem_v,
+        flags: flags,
+        num_glyphs: num_glyphs,
+        widths: widths,
+        cmap: cmap,
+        raw: data
+    }
+}
+
+pub fn font_from_path(name: str, path: str) -> FontFace needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let data = std.sys.Fs.read(path.clone())?
+    font_from_bytes(name.clone(), move data)?
+}
+
+pub fn liberation_path(logical: str) -> str {
+    let p = "/usr/share/fonts/truetype/liberation/".clone()
+    p.push(font_liberation_name(logical))
+    p.push(".ttf")
+    p
+}
+
+pub fn new_registry() -> FontRegistry {
+    FontRegistry { faces: [], res_names: [], used: [], used_sets: [], counter: 0, compressed: [], cidmaps: [] }
+}
+
+pub fn register_face(mut r: FontRegistry, move face: FontFace) -> u64 {
+    r.counter += 1
+    r.res_names.push("F${r.counter}".clone())
+    r.used.push([])
+    r.used_sets.push(Set.new())
+    r.compressed.push([])
+    r.cidmaps.push([])
+    r.faces.push(move face)
+    r.counter - 1
+}
+
+pub fn register_standard(mut r: FontRegistry, logical: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let resolved: str = font_liberation_name(logical)
+    let path: str = liberation_path(logical)
+    let face = font_from_path(resolved.clone(), path)?
+    register_face(mut r, move face)
+}
+
+pub fn track_text(mut r: FontRegistry, font: str, text: str) {
+    let idx: i64 = font_find_face(r, font)
+    if idx < 0 {
+        return
+    }
+    let i: u64 = idx.to_u64()
+    if i >= r.used.len() {
+        return
+    }
+    for c in text.chars() {
+        let cp: u32 = c
+        if i < r.used_sets.len() {
+            if r.used_sets[i].insert(cp) {
+                r.used[i].push(cp)
+            }
+        } else if r.used[i].contains(cp) == false {
+            r.used[i].push(cp)
+        }
+    }
+}
+
+pub fn ensure_ascii(mut r: FontRegistry, font: str) {
+    let idx: i64 = font_find_face(r, font)
+    if idx < 0 {
+        return
+    }
+    let i: u64 = idx.to_u64()
+    if i >= r.used.len() {
+        return
+    }
+    let cp: u32 = 32
+    while cp <= 126 {
+        if i < r.used_sets.len() {
+            if r.used_sets[i].insert(cp) {
+                r.used[i].push(cp)
+            }
+        } else if r.used[i].contains(cp) == false {
+            r.used[i].push(cp)
+        }
+        cp = cp + 1
+    }
+}
+
+pub fn clear_used(mut r: FontRegistry) {
+    let n = r.used.len()
+    for i in 0..n {
+        let empty: Vec<u32> = []
+        r.used[i] = empty
+        if i < r.used_sets.len() {
+            r.used_sets[i].clear()
+        }
+    }
+}
+
+priv fn font_cached_zlib(mut r: FontRegistry, i: u64, face: FontFace) -> Vec<u8> {
+    if i < r.compressed.len() && r.compressed[i].len() > 0 {
+        return r.compressed[i].clone()
+    }
+    let z = std.compress.deflate.deflate_zlib_level(face.raw.view_of(), 1)
+    while r.compressed.len() <= i {
+        r.compressed.push([])
+    }
+    r.compressed[i] = z.clone()
+    z
+}
+
+priv fn font_cached_cidmap(mut r: FontRegistry, i: u64, face: FontFace, used: Vec<u32>) -> Vec<u8> {
+    let need: u64 = 127
+    for cp in used {
+        if cp.to_u64() > need {
+            need = cp.to_u64()
+        }
+    }
+    if i < r.cidmaps.len() && r.cidmaps[i].len() > need * 2 {
+        return r.cidmaps[i].clone()
+    }
+    let m = cidtogidmap_bytes(face, need)
+    while r.cidmaps.len() <= i {
+        r.cidmaps.push([])
+    }
+    r.cidmaps[i] = m.clone()
+    m
+}
+
+pub fn resource_name_for(r: FontRegistry, font: str) -> str {
+    let idx: i64 = font_find_face(r, font)
+    if idx < 0 {
+        return "".clone()
+    }
+    let i: u64 = idx.to_u64()
+    if i >= r.res_names.len() {
+        return "".clone()
+    }
+    r.res_names[i].clone()
+}
+
+pub fn face_count(r: FontRegistry) -> u64 {
+    r.faces.len()
+}
+
+pub fn gid_for(face: FontFace, cp: u64) -> u32 {
+    let max_cp: u64 = 4294967295
+    if cp > max_cp {
+        return 0
+    }
+    let k: u32 = cp.to_u32()
+    let g: u32 = match face.cmap.lookup(k) {
+        .Some(v) => v,
+        .None => 0
+    }
+    g
+}
+
+pub fn width1000(face: FontFace, cp: u64) -> u64 {
+    let gid: u32 = gid_for(face, cp)
+    if face.widths.lookup(gid) is .Some(v) {
+        return v
+    }
+    let max_cp: u64 = 4294967295
+    if cp <= max_cp {
+        let k: u32 = cp.to_u32()
+        if face.widths.lookup(k) is .Some(v2) {
+            return v2
+        }
+    }
+    if face.widths.lookup(0) is .Some(v0) {
+        return v0
+    }
+    1000
+}
+
+// Content streams emit codepoints as CIDs, so ToUnicode maps CID (=codepoint)
+// to the same Unicode codepoint. Full embed uses a CIDToGIDMap stream below.
+pub fn tounicode_cmap(face: FontFace, used: Vec<u32>) -> Vec<u8> {
+    let entries: Vec<u32> = font_sorted_used(used)
+    let s = "".clone()
+    s.push("/CIDInit /ProcSet findresource begin\n")
+    s.push("12 dict begin\n")
+    s.push("begincmap\n")
+    s.push("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
+    s.push("/CMapName /Adobe-Identity-UCS def\n")
+    s.push("/CMapType 2 def\n")
+    s.push("1 begincodespacerange\n")
+    s.push("<0000> <FFFF>\n")
+    s.push("endcodespacerange\n")
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < entries.len() {
+        if entries[i] <= 65535 {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    if n > 0 {
+        s.push("${n} beginbfchar\n")
+        let j: u64 = 0
+        while j < entries.len() {
+            let cp: u32 = entries[j]
+            if cp <= 65535 {
+                s.push("<")
+                s.push(font_hex4(cp.to_u64()))
+                s.push("> <")
+                s.push(font_hex4(cp.to_u64()))
+                s.push(">\n")
+            }
+            j = j + 1
+        }
+        s.push("endbfchar\n")
+    }
+    s.push("endcmap\n")
+    s.push("CMapName currentdict /CMap defineresource pop\n")
+    s.push("end\n")
+    s.push("end\n")
+    std.bytes.of_str(s.clone())
+}
+
+pub fn cidtogidmap_bytes(face: FontFace, max_cp: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let cp: u64 = 0
+    while cp <= max_cp {
+        let gid: u32 = gid_for(face, cp)
+        let hi: u8 = (gid.to_u64() >> 8).to_u8()
+        let lo: u8 = (gid.to_u64() & 255).to_u8()
+        b.push_byte(hi)
+        b.push_byte(lo)
+        cp = cp + 1
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn font_widths_entry(face: FontFace, used: Vec<u32>) -> str {
+    let entries: Vec<u32> = font_sorted_used(used)
+    let out = "".clone()
+    let group_start: u64 = 0
+    let group_widths = "".clone()
+    let has_group: bool = false
+    let next_cp: u64 = 0
+    let i: u64 = 0
+    while i < entries.len() {
+        let cp: u32 = entries[i]
+        if cp <= 65535 {
+            let w: u64 = width1000(face, cp.to_u64())
+            if has_group == false || cp.to_u64() != next_cp {
+                if has_group {
+                    out.push(" ${group_start} [${group_widths}]")
+                }
+                group_start = cp.to_u64()
+                group_widths = "${w}"
+                has_group = true
+            } else {
+                group_widths.push(" ${w}")
+            }
+            next_cp = cp.to_u64() + 1
+        }
+        i = i + 1
+    }
+    if has_group {
+        out.push(" ${group_start} [${group_widths}]")
+    }
+    if out.len() == 0 {
+        return "".clone()
+    }
+    let w = "/W [".clone()
+    w.push(out.clone())
+    w.push(" ]")
+    w
+}
+
+pub fn emit_fonts(mut d: PdfDoc, mut r: FontRegistry, mode: u64) -> Vec<FontRes> {
+    let out: Vec<FontRes> = []
+    if r.faces.len() == 0 {
+        let fallback_id: u64 = add_obj(mut d, "/Type /Font /Subtype /Type1 /BaseFont /Helvetica".clone())
+        out.push(move FontRes { name: "F1".clone(), obj: fallback_id })
+        return out
+    }
+    let embed: bool = (mode & MODE_EMBED_FONTS) != 0
+    let i: u64 = 0
+    while i < r.faces.len() {
+        let face = r.faces[i].clone()
+        let res: str = if i < r.res_names.len() {
+            r.res_names[i].clone()
+        } else {
+            "F${i + 1}".clone()
+        }
+        let used: Vec<u32> = if i < r.used.len() {
+            r.used[i].clone()
+        } else {
+            []
+        }
+        if embed {
+            let type0_id: u64 = alloc_id(mut d)
+            let cidfont_id: u64 = alloc_id(mut d)
+            let desc_id: u64 = alloc_id(mut d)
+            let fontfile_id: u64 = alloc_id(mut d)
+            let tu_id: u64 = alloc_id(mut d)
+            let map_id: u64 = alloc_id(mut d)
+            let safe_name: str = font_pdf_name(face.name.clone())
+            let ff_bytes: Vec<u8> = font_cached_zlib(mut r, i, face)
+            let ff_dict = "/Length1 ${face.raw.len()} /Filter /FlateDecode"
+            add_stream_obj_at(mut d, fontfile_id, ff_dict.clone(), ff_bytes, false)
+            let tu: Vec<u8> = tounicode_cmap(face, used.clone())
+            add_stream_obj_at(mut d, tu_id, "".clone(), move tu, false)
+            let mp: Vec<u8> = font_cached_cidmap(mut r, i, face, used.clone())
+            add_stream_obj_at(mut d, map_id, "".clone(), mp, true)
+            let flags_v: u64 = if face.flags == 0 {
+                32
+            } else {
+                face.flags
+            }
+            let stem_v: u64 = font_stem_v_for(face.name.clone(), face.stem_v)
+            let cap_raw: i64 = if face.cap_height == 0 {
+                face.ascent * 7 / 10
+            } else {
+                face.cap_height
+            }
+            let desc = "/Type /Font /Subtype /FontDescriptor /FontName /".clone()
+            desc.push(safe_name.clone())
+            desc.push(" /Flags ${flags_v} /FontBBox [${font_scale1000(face.bbox_xmin, face.units_per_em)} ${font_scale1000(face.bbox_ymin, face.units_per_em)} ${font_scale1000(face.bbox_xmax, face.units_per_em)} ${font_scale1000(face.bbox_ymax, face.units_per_em)}] /ItalicAngle ${face.italic_angle} /Ascent ${font_scale1000(face.ascent, face.units_per_em)} /Descent ${font_scale1000(face.descent, face.units_per_em)} /CapHeight ${font_scale1000(cap_raw, face.units_per_em)} /StemV ${stem_v} /FontFile2 ${fontfile_id} 0 R")
+            add_obj_at(mut d, desc_id, desc.clone())
+            let w_str: str = font_widths_entry(face, used.clone())
+            let dw: u64 = font_default_width(face)
+            let cid = "/Type /Font /Subtype /CIDFontType2 /BaseFont /".clone()
+            cid.push(safe_name.clone())
+            cid.push(" /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /CIDToGIDMap ${map_id} 0 R /DW ${dw}")
+            if w_str.len() > 0 {
+                cid.push(w_str.clone())
+            }
+            cid.push(" /FontDescriptor ${desc_id} 0 R")
+            add_obj_at(mut d, cidfont_id, cid.clone())
+            let t0 = "/Type /Font /Subtype /Type0 /BaseFont /".clone()
+            t0.push(safe_name.clone())
+            t0.push(" /Encoding /Identity-H /DescendantFonts [${cidfont_id} 0 R] /ToUnicode ${tu_id} 0 R")
+            add_obj_at(mut d, type0_id, t0.clone())
+            out.push(move FontRes { name: res.clone(), obj: type0_id })
+        } else {
+            let base: str = font_standard_basefont(face.name.clone())
+            let dict = "/Type /Font /Subtype /Type1 /BaseFont /".clone()
+            dict.push(base.clone())
+            let id: u64 = add_obj(mut d, dict.clone())
+            out.push(move FontRes { name: res.clone(), obj: id })
+        }
+        i = i + 1
+    }
+    out
+}
+
+priv fn font_sample_face() -> FontFace {
+    let widths: Map<u32, u64> = Map.new()
+    widths.insert(0, 500)
+    widths.insert(3, 278)
+    widths.insert(36, 667)
+    widths.insert(37, 722)
+    let cmap: Map<u32, u32> = Map.new()
+    cmap.insert(32, 3)
+    cmap.insert(65, 36)
+    cmap.insert(66, 37)
+    FontFace { name: "LiberationSans".clone(), units_per_em: 2048, ascent: 1854, descent: -434, bbox_xmin: -514, bbox_ymin: -228, bbox_xmax: 1886, bbox_ymax: 1499, italic_angle: 0, cap_height: 1409, stem_v: 80, flags: 4, num_glyphs: 38, widths: widths, cmap: cmap, raw: [] }
+}
+
+test "width1000 and gid_for sample" {
+    let f = font_sample_face()
+    assert gid_for(f, 65) == 36
+    assert gid_for(f, 9999) == 0
+    assert width1000(f, 65) == 667
+    assert width1000(f, 66) == 722
+    assert width1000(f, 9999) == 500
+}
+
+test "tounicode bfchar" {
+    let f = font_sample_face()
+    let tu = tounicode_cmap(f, [66, 32, 65])
+    let s: str = std.text.from_utf8_lossy(tu.view_of())
+    assert s.contains("beginbfchar")
+    assert s.contains("<0041> <0041>")
+    assert s.contains("<0020> <0020>")
+    assert s.contains("endbfchar")
+}
+
+test "registry track and ensure ascii" {
+    let reg = new_registry()
+    register_face(mut reg, move font_sample_face())
+    assert face_count(reg) == 1
+    assert resource_name_for(reg, "LiberationSans".clone()) == "F1"
+    assert resource_name_for(reg, "F1".clone()) == "F1"
+    assert resource_name_for(reg, "Helvetica".clone()) == "F1"
+    track_text(mut reg, "LiberationSans".clone(), "ABA".clone())
+    assert reg.used[0].len() == 2
+    track_text(mut reg, "Helvetica".clone(), "C".clone())
+    assert reg.used[0].len() == 3
+    ensure_ascii(mut reg, "LiberationSans".clone())
+    assert reg.used[0].len() == 95
+}
+
+test "liberation path mapping" {
+    assert liberation_path("Helvetica".clone()).ends_with("LiberationSans-Regular.ttf")
+    assert liberation_path("Helvetica-Bold".clone()).ends_with("LiberationSans-Bold.ttf")
+    assert liberation_path("Helvetica-Oblique".clone()).ends_with("LiberationSans-Italic.ttf")
+    assert liberation_path("Helvetica-BoldOblique".clone()).ends_with("LiberationSans-BoldItalic.ttf")
+    assert liberation_path("Times-Roman".clone()).ends_with("LiberationSerif-Regular.ttf")
+    assert liberation_path("Times-BoldItalic".clone()).ends_with("LiberationSerif-BoldItalic.ttf")
+    assert liberation_path("Courier".clone()).ends_with("LiberationMono-Regular.ttf")
+    assert liberation_path("Courier-Oblique".clone()).ends_with("LiberationMono-Italic.ttf")
+}
+
+test "emit standard type1" {
+    let d = new_doc(MODE_PDF20)
+    let reg = new_registry()
+    register_face(mut reg, move font_sample_face())
+    let fonts = emit_fonts(mut d, mut reg, MODE_PDF20)
+    assert fonts.len() == 1
+    assert fonts[0].name.clone() == "F1"
+    assert d.objects.len() == 1
+    let dict0 = d.objects[0].dict.clone()
+    assert dict0.contains("/Subtype /Type1")
+    assert dict0.contains("/BaseFont /Helvetica")
+}
+
+test "emit embed chain" {
+    let d = new_doc(MODE_PDF20 | MODE_EMBED_FONTS)
+    let reg = new_registry()
+    register_face(mut reg, move font_sample_face())
+    track_text(mut reg, "LiberationSans".clone(), "AB".clone())
+    let fonts = emit_fonts(mut d, mut reg, MODE_PDF20 | MODE_EMBED_FONTS)
+    assert fonts.len() == 1
+    assert d.objects.len() == 6
+    let all = "".clone()
+    let oi: u64 = 0
+    while oi < d.objects.len() {
+        all.push(d.objects[oi].dict.clone())
+        all.push("\n")
+        oi = oi + 1
+    }
+    assert all.contains("/Subtype /Type0")
+    assert all.contains("/Subtype /CIDFontType2")
+    assert all.contains("/Subtype /FontDescriptor")
+    assert all.contains("/FontFile2")
+    assert all.contains("/Identity-H")
+    assert all.contains("/W [")
+    let tu_obj = d.objects[1].stream.clone()
+    let tu_s: str = std.text.from_utf8_lossy(tu_obj.view_of())
+    assert tu_s.contains("<0041> <0041>")
+    assert fonts[0].obj == d.objects[5].id
+}
+
+priv fn font_invalid_rejected() -> bool {
+    let n: u64 = try {
+        let _f = font_from_bytes("Nope".clone(), [0, 0, 0, 0])?
+        1u64
+    } catch {
+        std.Malformed { .. } => 0u64
+    }
+    n == 0
+}
+
+test "invalid bytes rejected" {
+    assert font_invalid_rejected() == true
+}
+
+priv fn font_load_real() -> FontFace needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    font_from_path("LiberationSans".clone(), "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf".clone())?
+}
+
+test "real liberation parse" {
+    provide { std.sys.Host } {
+        let f = font_load_real()?
+        assert f.units_per_em == 2048
+        assert f.num_glyphs > 600
+        assert gid_for(f, 65) == 36
+        assert width1000(f, 72) == 722
+        assert width1000(f, 45) == 333
+        assert width1000(f, 32) == 278
+    }
+}
+
+test "real embed widths" {
+    provide { std.sys.Host } {
+        let d = new_doc(MODE_PDF20 | MODE_EMBED_FONTS)
+        let reg = new_registry()
+        register_standard(mut reg, "Helvetica".clone())?
+        track_text(mut reg, "LiberationSans-Regular".clone(), "AH-".clone())
+        let fonts = emit_fonts(mut d, mut reg, MODE_PDF20 | MODE_EMBED_FONTS)
+        assert fonts.len() == 1
+        assert d.objects.len() == 6
+        let raw_back = std.compress.deflate.inflate_zlib(d.objects[0].stream.view_of(), std.compress.deflate.Options.default())?
+        assert raw_back.len() == 139512
+        assert d.objects[0].dict.contains("/Filter /FlateDecode")
+        let all = "".clone()
+        let oi: u64 = 0
+        while oi < d.objects.len() {
+            all.push(d.objects[oi].dict.clone())
+            all.push("\n")
+            oi = oi + 1
+        }
+        assert all.contains("/BaseFont /LiberationSans-Regular")
+        assert all.contains("/Length1 139512")
+        assert all.contains("/DW 365")
+        assert all.contains("45 [333]")
+        assert all.contains("65 [667]")
+        assert all.contains("72 [722]")
+    }
+}

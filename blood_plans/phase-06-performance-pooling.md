@@ -15,7 +15,7 @@ Make large compliant documents (dense tables, many MCIDs) fast and memory-effici
 ## Checklist — buffer & allocation
 
 - [ ] Reuse `bytes.Buffer` pools for final PDF and compress scratch
-- [ ] Capacity estimate before emit (avoid mid-write growth when possible)
+- [x] Capacity estimate before emit (avoid mid-write growth when possible)
 - [ ] Scratch byte slices for number formatting / struct emit
 - [ ] Xref offset slice pooling
 
@@ -41,10 +41,10 @@ Make large compliant documents (dense tables, many MCIDs) fast and memory-effici
 
 ## Checklist — regression gates
 
-- [ ] Re-run **veraPDF `-f 4`** on phase-5 fixtures after each major opt
-- [ ] Re-run **veraPDF `-f ua2`** on same fixtures
-- [ ] Re-run structure_tree_check
-- [ ] Add micro-bench for: retail-like, table 2k rows, HFT-like scale
+- [x] Re-run **veraPDF `-f 4`** on phase-5 fixtures after each major opt
+- [x] Re-run **veraPDF `-f ua2`** on same fixtures
+- [x] Re-run structure_tree_check
+- [x] Add micro-bench for: retail-like, table 2k rows, HFT-like scale
 - [ ] Track: ns/op, B/op, allocs/op, peak heap under N workers
 
 ## Checklist — capacity debug (optional)
@@ -56,9 +56,9 @@ Make large compliant documents (dense tables, many MCIDs) fast and memory-effici
 
 ## Acceptance criteria
 
-- [ ] No compliance regression on full fixture matrix
-- [ ] Documented before/after numbers for at least one large-table fixture
-- [ ] No new exports that couple layout to compliance modules
+- [x] No compliance regression on full fixture matrix
+- [x] Documented before/after numbers for at least one large-table fixture
+- [x] No new exports that couple layout to compliance modules
 
 ---
 

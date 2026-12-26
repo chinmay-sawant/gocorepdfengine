@@ -1,0 +1,114 @@
+namespace corepdf
+
+pub struct Bookmark {
+    pub title: str
+    pub page_id: u64
+    pub y: f64
+}
+
+pub fn add_outline(mut d: PdfDoc, items: Vec<Bookmark>) -> u64 {
+    let root_id: u64 = 0
+    if items.len() > 0 {
+        root_id = alloc_id(mut d)
+        let n = items.len()
+        let ids: Vec<u64> = []
+        for i in 0..n {
+            ids.push(alloc_id(mut d))
+        }
+        let first_id = ids[0]
+        let last_id = ids[n - 1]
+        add_obj_at(mut d, root_id, "/Type /Outlines /Count ${n} /First ${first_id} 0 R /Last ${last_id} 0 R")
+        for i in 0..n {
+            let title = items[i].title.clone()
+            let dest_page = items[i].page_id
+            let dest_y = items[i].y
+            let dict = "/Title ".clone()
+            dict.push(pdf_string(title.clone()))
+            dict.push(" /Parent ${root_id} 0 R")
+            if i > 0 {
+                let prev_id = ids[i - 1]
+                dict.push(" /Prev ${prev_id} 0 R")
+            }
+            if i + 1 < n {
+                let next_id = ids[i + 1]
+                dict.push(" /Next ${next_id} 0 R")
+            }
+            dict.push(" /Dest [${dest_page} 0 R /XYZ 0 ${fmt_num(dest_y)} null]")
+            add_obj_at(mut d, ids[i], dict.clone())
+        }
+    }
+    root_id
+}
+
+pub fn outline_catalog_extra(root_id: u64) -> str {
+    let extra = "".clone()
+    if root_id > 0 {
+        extra.push("/Outlines ${root_id} 0 R ")
+    }
+    extra
+}
+
+pub fn add_link_annot(mut d: PdfDoc, page_id: u64, r: Rect, uri: str) -> u64 {
+    let x1 = fmt_num(r.x)
+    let y1 = fmt_num(r.y)
+    let x2 = fmt_num(r.x + r.w)
+    let y2 = fmt_num(r.y + r.h)
+    let dict = "/Type /Annot /Subtype /Link /Rect [${x1} ${y1} ${x2} ${y2}] /Border [0 0 0] /A << /S /URI /URI ".clone()
+    dict.push(pdf_string(uri.clone()))
+    dict.push(" >>")
+    add_obj(mut d, dict.clone())
+}
+
+test "empty_outline_returns_zero" {
+    let d = new_doc(MODE_PDF20)
+    let items: Vec<Bookmark> = []
+    assert add_outline(mut d, items) == 0
+    assert d.objects.len() == 0
+    assert outline_catalog_extra(0) == ""
+}
+
+test "outline_two_bookmarks" {
+    let d = new_doc(MODE_PDF20)
+    let b1 = Bookmark { title: "Chapter One".clone(), page_id: 10, y: 700.0 }
+    let b2 = Bookmark { title: "Chapter Two".clone(), page_id: 11, y: 650.0 }
+    let items: Vec<Bookmark> = [b1, b2]
+    let root = add_outline(mut d, items)
+    assert root == 1
+    assert outline_catalog_extra(root).contains("/Outlines 1 0 R")
+    assert d.objects.len() == 3
+    assert d.objects[0].id == 1
+    assert d.objects[0].dict.contains("/Type /Outlines")
+    assert d.objects[0].dict.contains("/Count 2")
+    assert d.objects[0].dict.contains("/First 2 0 R")
+    assert d.objects[0].dict.contains("/Last 3 0 R")
+    assert d.objects[1].id == 2
+    assert d.objects[1].dict.contains("/Title (Chapter One)")
+    assert d.objects[1].dict.contains("/Parent 1 0 R")
+    assert d.objects[1].dict.contains("/Next 3 0 R")
+    assert d.objects[1].dict.contains("/Prev") == false
+    assert d.objects[1].dict.contains("/Dest [10 0 R /XYZ 0 ")
+    assert d.objects[1].dict.contains(" null]")
+    assert d.objects[2].id == 3
+    assert d.objects[2].dict.contains("/Title (Chapter Two)")
+    assert d.objects[2].dict.contains("/Parent 1 0 R")
+    assert d.objects[2].dict.contains("/Prev 2 0 R")
+    assert d.objects[2].dict.contains("/Next") == false
+    assert d.objects[2].dict.contains("/Dest [11 0 R /XYZ 0 ")
+    assert d.objects[2].dict.contains(" null]")
+}
+
+test "link_annot_uri" {
+    let d = new_doc(MODE_PDF20)
+    let r = Rect { x: 10.0, y: 20.0, w: 100.0, h: 30.0 }
+    let uri = "https://example.com/a(b)".clone()
+    let id = add_link_annot(mut d, 7, r, uri.clone())
+    assert id == 1
+    assert d.objects.len() == 1
+    assert d.objects[0].dict.contains("/Type /Annot")
+    assert d.objects[0].dict.contains("/Subtype /Link")
+    assert d.objects[0].dict.contains("/Rect [")
+    assert d.objects[0].dict.contains("/Border [0 0 0]")
+    assert d.objects[0].dict.contains("/A << /S /URI /URI ")
+    assert d.objects[0].dict.contains(pdf_string(uri.clone()))
+    assert d.objects[0].dict.ends_with(" >>")
+}

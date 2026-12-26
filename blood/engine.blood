@@ -1,0 +1,168 @@
+namespace corepdf
+
+pub struct FinishOpts {
+    pub mode: u64
+    pub title: str
+    pub author: str
+    pub lang: str
+}
+
+priv fn clone_u64s(xs: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+priv fn clone_image_res_vec(xs: Vec<ImageRes>) -> Vec<ImageRes> {
+    let out: Vec<ImageRes> = []
+    for x in xs {
+        out.push(move ImageRes { name: x.name.clone(), obj: x.obj })
+    }
+    out
+}
+
+priv fn clone_page_spec(s: PageSpec) -> PageSpec {
+    PageSpec {
+        w: s.w,
+        h: s.h,
+        content: s.content.clone(),
+        fonts: font_res_vec_clone(s.fonts),
+        images: clone_image_res_vec(s.images),
+        annots: clone_u64s(s.annots),
+        struct_parents: s.struct_parents,
+        tabs_s: s.tabs_s,
+        colorspace_extra: s.colorspace_extra.clone(),
+    }
+}
+
+pub fn finish_pdf(mut d: PdfDoc, opts: FinishOpts, pages: Vec<PageSpec>, catalog_extra: str) -> Vec<u8> {
+    if (opts.mode & MODE_PDFA4) != 0 {
+        d.mode = d.mode | MODE_EMBED_FONTS
+    }
+    let catalog_id = alloc_id(mut d)
+    let pages_id = alloc_id(mut d)
+    d.catalog_id = catalog_id
+    d.pages_id = pages_id
+    let content_ids: Vec<u64> = []
+    let page_ids: Vec<u64> = []
+    for i in 0..pages.len() {
+        let spec = pages[i].clone()
+        let cid = add_stream_obj(mut d, "".clone(), std.bytes.of_str(spec.content.clone()), true)
+        content_ids.push(cid)
+    }
+    for i in 0..pages.len() {
+        page_ids.push(alloc_id(mut d))
+    }
+    for i in 0..pages.len() {
+        let spec = clone_page_spec(pages[i].clone())
+        add_obj_at(mut d, page_ids[i], page_dict(spec, pages_id, content_ids[i]))
+    }
+    add_obj_at(mut d, pages_id, pages_dict(clone_u64s(page_ids)))
+    let extra = catalog_extra.clone()
+    if (opts.mode & MODE_PDFA4) == 0 {
+        let info_id = add_obj(mut d, info_dict(opts.title.clone(), opts.author.clone()))
+        extra.push("/Info ${info_id} 0 R ")
+    }
+    add_obj_at(mut d, catalog_id, catalog_dict(pages_id, extra.clone()))
+    build_pdf(d)
+}
+
+pub fn generate_minimal_pdf(text: str, mode: u64, font_size: f64, mut reg: FontRegistry) -> Vec<u8> needs { std.sys.Clock } fails { std.Malformed } {
+    let d = new_doc(mode)
+    if (mode & MODE_PDFA4) != 0 {
+        d.mode = d.mode | MODE_EMBED_FONTS
+    }
+    let is_a4 = (d.mode & MODE_PDFA4) != 0
+    let is_ua = (d.mode & MODE_PDFUA2) != 0
+    let embed = (d.mode & MODE_EMBED_FONTS) != 0
+    let face_name = "".clone()
+    let res_name = "F1".clone()
+    if reg.faces.len() > 0 {
+        face_name = reg.faces[0].name.clone()
+        res_name = reg.res_names[0].clone()
+    }
+    if embed && reg.faces.len() > 0 {
+        track_text(mut reg, face_name.clone(), text.clone())
+        ensure_ascii(mut reg, face_name.clone())
+    }
+    let c = new_content()
+    if is_ua {
+        c_bdc(mut c, "P".clone(), 0)
+    }
+    c_bt(mut c)
+    c_tf(mut c, res_name.clone(), font_size)
+    c_td(mut c, 72.0, 691.89)
+    if embed && reg.faces.len() > 0 {
+        c_tj_cid(mut c, text.clone())
+    } else {
+        c_tj(mut c, text.clone())
+    }
+    c_et(mut c)
+    if is_ua {
+        c_emc(mut c)
+    }
+    let fonts = emit_fonts(mut d, mut reg, d.mode)
+    let meta_id: u64 = 0
+    let srgb_id: u64 = 0
+    let gray_id: u64 = 0
+    let oi_id: u64 = 0
+    if is_a4 {
+        let cfg = XmpCfg {
+            title: "Blood minimal".clone(),
+            author: "".clone(),
+            subject: "".clone(),
+            keywords: "".clone(),
+            creator: "gocorepdfengine (blood)".clone(),
+            producer: "gocorepdfengine (blood)".clone(),
+            pdfa: true,
+            pdfua: is_ua,
+            date: now_iso8601(),
+            document_id: uuid_from(1),
+            instance_id: uuid_from(2),
+        }
+        meta_id = add_xmp_obj(mut d, cfg)
+        srgb_id = add_srgb_obj(mut d)
+        gray_id = add_gray_obj(mut d)
+        oi_id = add_output_intent_obj(mut d, srgb_id)
+    }
+    let mgr = new_struct_manager(is_ua, mut d)
+    if is_ua {
+        let p_elem = new_elem("P".clone(), mgr.doc_id)
+        p_elem.mcids.push(0)
+        p_elem.page_index = 0
+        let p_id = add_element(mut mgr, mut d, p_elem)
+        let doc_elem = new_elem("Document".clone(), mgr.root_id)
+        doc_elem.kid_refs.push(p_id)
+        add_element(mut mgr, mut d, doc_elem)
+        let sobjs = build_structure_objects(mgr)
+        for i in 0..sobjs.len() {
+            d.objects.push(sobjs[i].clone())
+        }
+    }
+    let spec = new_page_spec(595.28, 841.89)
+    spec.content = c.buf.clone()
+    spec.fonts = fonts
+    if is_a4 {
+        spec.colorspace_extra = page_colorspace_extra(srgb_id, gray_id)
+    }
+    if is_ua {
+        spec.struct_parents = 0
+    }
+    let extra = catalog_extra_for_minimal(is_a4, is_ua, meta_id, oi_id, mgr)
+    let specs: Vec<PageSpec> = [spec]
+    finish_pdf(mut d, FinishOpts { mode: d.mode, title: "Blood minimal".clone(), author: "".clone(), lang: "en-US".clone() }, specs, extra)
+}
+
+priv fn catalog_extra_for_minimal(is_a4: bool, is_ua: bool, meta_id: u64, oi_id: u64, mgr: StructManager) -> str {
+    let extra = "".clone()
+    if is_a4 {
+        extra.push(output_intents_entry(oi_id))
+        extra.push("/Metadata ${meta_id} 0 R ")
+    }
+    if is_ua {
+        extra.push(catalog_ua_extra(mgr))
+    }
+    extra
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "corepdf"
+    version: "0.1.0"
+    entry: "corepdf.main"
+}

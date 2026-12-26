@@ -85,6 +85,23 @@ bench-zerodha-nocomply:
 	cd $(ZERODHA_DIR) && GOMAXPROCS=$(GOMAXPROCS_BENCH) BENCH_ITERATIONS=$(BENCH_ITERATIONS) \
 		BENCH_WORKERS=$(BENCH_WORKERS) BENCH_CACHE=$(BENCH_CACHE) $(GO_BENCH) run -tags nocomply .
 
+# Blood port bench: same shape as the Go x10 harness (48 workers, 5000 mixed ops, 10 runs)
+BLOOD_BENCH_TOTAL ?= 5000
+BLOOD_BENCH_WORKERS ?= 48
+BLOOD_BENCH_RUNS ?= 10
+
+bench-blood:
+	cd blood && PATH="$$HOME/.blood/bin:$$HOME/.local/opt/llvm-18.1.8/bin:$$PATH" \
+		BLOOD_CC="$$HOME/.local/opt/llvm-18.1.8/bin/clang" \
+		python3 bench_x10.py --runs $(BLOOD_BENCH_RUNS) --workers $(BLOOD_BENCH_WORKERS) \
+		--total $(BLOOD_BENCH_TOTAL) --mode comply --cache cache
+
+bench-blood-nocomply:
+	cd blood && PATH="$$HOME/.blood/bin:$$HOME/.local/opt/llvm-18.1.8/bin:$$PATH" \
+		BLOOD_CC="$$HOME/.local/opt/llvm-18.1.8/bin/clang" \
+		python3 bench_x10.py --runs $(BLOOD_BENCH_RUNS) --workers $(BLOOD_BENCH_WORKERS) \
+		--total $(BLOOD_BENCH_TOTAL) --mode nocomply --cache cache
+
 bench-zerodha-cached:
 	@$(MAKE) bench-zerodha BENCH_CACHE=1
 

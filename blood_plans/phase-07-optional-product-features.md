@@ -14,14 +14,14 @@ Add product-facing engine capabilities **without breaking** the default complian
 
 ## 7.1 Bookmarks / outlines
 
-- [ ] Outline tree objects (`/Outlines`, outline items with `/Title`, `/Parent`, `/Next`, `/Prev`, `/First`, `/Last`, `/Count`, `/Dest` or actions)
-- [ ] Catalog `/Outlines` + optional `/PageMode /UseOutlines`
+- [x] Outline tree objects (`/Outlines`, outline items with `/Title`, `/Parent`, `/Next`, `/Prev`, `/First`, `/Last`, `/Count`, `/Dest` or actions)
+- [x] Catalog `/Outlines` + optional `/PageMode /UseOutlines`
 - [ ] UA-2: `/Sect` structure targets for destinations when tagged
 - [ ] Fixture + open-in-viewer check
 
 ## 7.2 Links (non-structure bits already partial in phase 5)
 
-- [ ] Link annotations: `/Subtype /Link`, `/Rect`, `/Border`, `/A << /S /URI … >>`
+- [x] Link annotations: `/Subtype /Link`, `/Rect`, `/Border`, `/A << /S /URI … >>`
 - [ ] Ensure phase-5 Link StructElem + ParentTree + `/Tabs /S` still pass
 - [ ] veraPDF ua2 on `link-annot` fixture
 
@@ -66,8 +66,8 @@ Add product-facing engine capabilities **without breaking** the default complian
 
 ## Compliance rules for phase 7
 
-- [ ] Default `ModePDFA4` + `ModePDFUA2` path must remain green on phase-5 matrix after each feature that can appear in compliant docs
-- [ ] Features incompatible with A-4 stay behind explicit flags
+- [x] Default `ModePDFA4` + `ModePDFUA2` path must remain green on phase-5 matrix after each feature that can appear in compliant docs
+- [x] Features incompatible with A-4 stay behind explicit flags
 - [ ] Add fixture rows to veraPDF matrix when feature ships in compliant mode
 
 ---
@@ -76,7 +76,7 @@ Add product-facing engine capabilities **without breaking** the default complian
 
 - [ ] Feature works in at least one dedicated fixture
 - [ ] Documented interaction with A-4 / UA-2
-- [ ] No regression on `minimal-text` dual veraPDF gates
+- [x] No regression on `minimal-text` dual veraPDF gates
 
 ---
 

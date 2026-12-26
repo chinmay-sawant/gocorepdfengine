@@ -1,0 +1,104 @@
+namespace corepdf
+
+pub const MODE_PDF20: u64 = 1
+pub const MODE_PDFA4: u64 = 2
+pub const MODE_PDFUA2: u64 = 4
+pub const MODE_EMBED_FONTS: u64 = 8
+
+pub const ALIGN_LEFT: u64 = 0
+pub const ALIGN_CENTER: u64 = 1
+pub const ALIGN_RIGHT: u64 = 2
+
+@derive(Copy)
+pub struct RGB {
+    pub r: f64
+    pub g: f64
+    pub b: f64
+}
+
+@derive(Copy)
+pub struct Point {
+    pub x: f64
+    pub y: f64
+}
+
+@derive(Copy)
+pub struct Rect {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+// One PDF object. dict is the dict inner text WITHOUT the surrounding
+// << >> and WITHOUT /Length. The assembler adds /Length for streams and
+// /Filter /FlateDecode when compress is true (data is then zlib-deflated).
+pub struct PdfObj {
+    pub id: u64
+    pub dict: str
+    pub stream: Vec<u8>
+    pub is_stream: bool
+    pub compress: bool
+}
+
+pub struct PdfDoc {
+    pub mode: u64
+    pub next_id: u64
+    pub catalog_id: u64
+    pub pages_id: u64
+    pub objects: Vec<PdfObj>
+}
+
+pub struct FontRes {
+    pub name: str
+    pub obj: u64
+}
+
+pub struct ImageRes {
+    pub name: str
+    pub obj: u64
+}
+
+pub struct PageSpec {
+    pub w: f64
+    pub h: f64
+    pub content: str
+    pub fonts: Vec<FontRes>
+    pub images: Vec<ImageRes>
+    pub annots: Vec<u64>
+    pub struct_parents: i64
+    pub tabs_s: bool
+    pub colorspace_extra: str
+}
+
+pub fn new_page_spec(w: f64, h: f64) -> PageSpec {
+    PageSpec {
+        w: w,
+        h: h,
+        content: "".clone(),
+        fonts: [],
+        images: [],
+        annots: [],
+        struct_parents: -1,
+        tabs_s: false,
+        colorspace_extra: "".clone(),
+    }
+}
+
+pub fn font_res_clone(r: FontRes) -> FontRes {
+    FontRes { name: r.name.clone(), obj: r.obj }
+}
+
+pub fn font_res_vec_clone(rs: Vec<FontRes>) -> Vec<FontRes> {
+    let out: Vec<FontRes> = []
+    for r in rs {
+        out.push(move font_res_clone(r))
+    }
+    out
+}
+
+test "types" {
+    let p = new_page_spec(595.0, 842.0)
+    assert p.struct_parents == -1
+    assert p.content.len() == 0
+}

@@ -1,0 +1,600 @@
+namespace corepdf
+
+pub struct BorderStyle {
+    pub width: f64
+    pub color: RGB
+    pub left: bool
+    pub right: bool
+    pub top: bool
+    pub bottom: bool
+}
+
+pub struct Cell {
+    pub text: str
+    pub font: str
+    pub size: f64
+    pub fg: RGB
+    pub bg: RGB
+    pub has_bg: bool
+    pub pad: f64
+    pub border: BorderStyle
+    pub width: f64
+    pub height: f64
+}
+
+pub struct Row {
+    pub cells: Vec<Cell>
+    pub height: f64
+}
+
+pub struct TableLayout {
+    pub rows: Vec<Row>
+}
+
+pub struct CellProps {
+    pub font: str
+    pub size: f64
+    pub bold: bool
+    pub italic: bool
+    pub align: u64
+    pub bl: bool
+    pub br: bool
+    pub bt: bool
+    pub bb: bool
+}
+
+pub struct FlowState {
+    pub pages: Vec<str>
+    pub y: f64
+    pub x: f64
+    pub right: f64
+    pub top: f64
+    pub bottom: f64
+    pub page_w: f64
+    pub page_h: f64
+}
+
+priv fn layout_default_props() -> CellProps {
+    CellProps { font: "Helvetica".clone(), size: 10.0, bold: false, italic: false, align: ALIGN_LEFT, bl: true, br: true, bt: true, bb: true }
+}
+
+priv fn layout_part_or(parts: Vec<str>, i: u64) -> str {
+    if i < parts.len() {
+        parts[i].clone()
+    } else {
+        "".clone()
+    }
+}
+
+priv fn layout_style_digit(s: str, idx: u64) -> bool {
+    let one: u8 = 49
+    if s.len() > idx {
+        s.byte(idx) == one
+    } else {
+        false
+    }
+}
+
+priv fn layout_border_on(parts: Vec<str>, i: u64) -> bool {
+    let v = layout_part_or(parts, i)
+    v == "1" || v == "true"
+}
+
+priv fn layout_char_count(text: str) -> u64 {
+    let n: u64 = 0
+    for _c in text.chars() {
+        n = n + 1
+    }
+    n
+}
+
+priv fn layout_runes_of(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        out.push(c.to_u64().to_u32())
+    }
+    out
+}
+
+priv fn layout_slice_runes(runes: Vec<u32>, from: u64, to: u64) -> str {
+    let s = "".clone()
+    let i: u64 = from
+    while i < to {
+        s.push_scalar(runes[i])
+        i = i + 1
+    }
+    s
+}
+
+priv fn layout_draw_text_line(mut cb: ContentBuilder, res: str, txt: str, size: f64, color: RGB, x: f64, y: f64, embed: bool) {
+    c_rg(mut cb, color.r, color.g, color.b)
+    c_bt(mut cb)
+    c_tf(mut cb, res.clone(), size)
+    c_td(mut cb, x, y)
+    if embed {
+        c_tj_cid(mut cb, txt.clone())
+    } else {
+        c_tj(mut cb, txt.clone())
+    }
+    c_et(mut cb)
+}
+
+priv fn layout_border_line(mut cb: ContentBuilder, color: RGB, width: f64, x1: f64, y1: f64, x2: f64, y2: f64) {
+    c_RG(mut cb, color.r, color.g, color.b)
+    c_w(mut cb, width)
+    c_m(mut cb, x1, y1)
+    c_l(mut cb, x2, y2)
+    c_S(mut cb)
+}
+
+pub fn default_border() -> BorderStyle {
+    BorderStyle { width: 0.5, color: RGB { r: 0.0, g: 0.0, b: 0.0 }, left: true, right: true, top: true, bottom: true }
+}
+
+pub fn styled_cell(text: str, font: str, size: f64, fg: RGB, bg: RGB, has_bg: bool, w: f64, h: f64) -> Cell {
+    Cell { text: text.clone(), font: font.clone(), size: size, fg: fg, bg: bg, has_bg: has_bg, pad: 4.0, border: default_border(), width: w, height: h }
+}
+
+pub fn parse_props(s: str) -> CellProps {
+    if s.len() == 0 {
+        return layout_default_props()
+    }
+    let parts = s.split(":")
+    if parts.len() != 8 {
+        return layout_default_props()
+    }
+    let font_raw = layout_part_or(parts, 0)
+    let font_name: str = if font_raw.len() > 0 { font_raw } else { "Helvetica".clone() }
+    let default_size: f64 = 10.0
+    let parsed_size: f64 = std.num.parse_f64(layout_part_or(parts, 1)) ?? default_size
+    let style = layout_part_or(parts, 2)
+    let bold_word = style.contains("bold") || style.contains("Bold") || style.contains("BOLD")
+    let italic_word = style.contains("italic") || style.contains("Italic") || style.contains("ITALIC") || style.contains("oblique") || style.contains("Oblique") || style.contains("OBLIQUE")
+    let bold_digit = style.len() == 3 && layout_style_digit(style, 0)
+    let italic_digit = style.len() == 3 && layout_style_digit(style, 1)
+    let bold: bool = bold_word || bold_digit
+    let italic: bool = italic_word || italic_digit
+    let align_s = layout_part_or(parts, 3)
+    let align_v: u64 = if align_s == "center" || align_s == "centre" {
+        ALIGN_CENTER
+    } else if align_s == "right" {
+        ALIGN_RIGHT
+    } else {
+        ALIGN_LEFT
+    }
+    CellProps { font: font_name, size: parsed_size, bold: bold, italic: italic, align: align_v, bl: layout_border_on(parts, 4), br: layout_border_on(parts, 5), bt: layout_border_on(parts, 6), bb: layout_border_on(parts, 7) }
+}
+
+pub fn text_width(text: str, size: f64) -> f64 {
+    let factor: f64 = 0.52
+    layout_char_count(text).to_f64() * size * factor
+}
+
+pub fn wrap_text(text: str, size: f64, max_width: f64) -> Vec<str> {
+    if max_width <= 0.0 || text_width(text.clone(), size) <= max_width {
+        return [text.clone()]
+    }
+    let runes = layout_runes_of(text.clone())
+    let total: u64 = runes.len()
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    let factor: f64 = 0.52
+    let space_cp: u32 = 32
+    while start < total {
+        if total - start == 1 {
+            lines.push(layout_slice_runes(runes, start, total))
+            break
+        }
+        let end: u64 = start + 1
+        while end <= total && (end - start).to_f64() * size * factor <= max_width {
+            end = end + 1
+        }
+        if end > total {
+            lines.push(layout_slice_runes(runes, start, total))
+            break
+        }
+        let break_at: u64 = end - 1
+        let i: u64 = end - 1
+        while i > start {
+            if runes[i] == space_cp {
+                break_at = i
+                break
+            }
+            i = i - 1
+        }
+        if break_at <= start {
+            break_at = start + 1
+        }
+        lines.push(layout_slice_runes(runes, start, break_at))
+        start = break_at
+        while start < total && runes[start] == space_cp {
+            start = start + 1
+        }
+    }
+    lines
+}
+
+pub fn new_flow(page_w: f64, page_h: f64, x: f64, right: f64, top: f64, bottom: f64) -> FlowState {
+    FlowState { pages: ["".clone()], y: top, x: x, right: right, top: top, bottom: bottom, page_w: page_w, page_h: page_h }
+}
+
+pub fn flow_table(mut fl: FlowState, mut reg: FontRegistry, tbl: TableLayout, embed: bool) {
+    let current_page: str = if fl.pages.len() > 0 { fl.pages.pop() ?? "".clone() } else { "".clone() }
+    let cb: ContentBuilder = ContentBuilder { buf: current_page }
+    let two_f: f64 = 2.0
+    let lead_f: f64 = 1.3
+    let content_w: f64 = fl.right - fl.x
+    let row_index: u64 = 0
+    while row_index < tbl.rows.len() {
+        let row = tbl.rows[row_index].clone()
+        let n_cells: u64 = row.cells.len()
+        let explicit_sum: f64 = 0.0
+        let explicit_count: u64 = 0
+        let scan_i: u64 = 0
+        while scan_i < n_cells {
+            let scan_cell = row.cells[scan_i].clone()
+            if scan_cell.width > 0.0 {
+                explicit_sum = explicit_sum + scan_cell.width
+                explicit_count = explicit_count + 1
+            }
+            scan_i = scan_i + 1
+        }
+        let widths: Vec<f64> = []
+        if n_cells > 0 {
+            if explicit_count == n_cells && explicit_sum > 0.0 {
+                let scale: f64 = content_w / explicit_sum
+                let wi: u64 = 0
+                while wi < n_cells {
+                    widths.push(row.cells[wi].clone().width * scale)
+                    wi = wi + 1
+                }
+            } else if explicit_count > 0 {
+                let remaining: f64 = content_w - explicit_sum
+                let implicit_count: u64 = n_cells - explicit_count
+                let share: f64 = if implicit_count > 0 && remaining > 0.0 { remaining / implicit_count.to_f64() } else { 0.0 }
+                let wi2: u64 = 0
+                while wi2 < n_cells {
+                    let w0: f64 = row.cells[wi2].clone().width
+                    if w0 > 0.0 {
+                        widths.push(w0)
+                    } else {
+                        widths.push(share)
+                    }
+                    wi2 = wi2 + 1
+                }
+            } else {
+                let share2: f64 = content_w / n_cells.to_f64()
+                let wi3: u64 = 0
+                while wi3 < n_cells {
+                    widths.push(share2)
+                    wi3 = wi3 + 1
+                }
+            }
+        }
+        let cell_lines: Vec<Vec<str>> = []
+        let max_cell_h: f64 = 0.0
+        let hi: u64 = 0
+        while hi < n_cells {
+            let cell0 = row.cells[hi].clone()
+            let cw0: f64 = widths[hi]
+            let avail: f64 = cw0 - cell0.pad * two_f
+            let lines0 = wrap_text(cell0.text.clone(), cell0.size, avail)
+            let ch: f64 = if cell0.height > 0.0 { cell0.height } else { lines0.len().to_f64() * cell0.size * lead_f + cell0.pad * two_f }
+            cell_lines.push(lines0)
+            if ch > max_cell_h {
+                max_cell_h = ch
+            }
+            hi = hi + 1
+        }
+        let row_h: f64 = if row.height > 0.0 { row.height } else { max_cell_h }
+        if fl.y - row_h < fl.bottom && cb.buf.len() > 0 {
+            fl.pages.push(cb.buf.clone())
+            cb = new_content()
+            fl.y = fl.top
+        }
+        let cell_top: f64 = fl.y
+        let row_bottom: f64 = cell_top - row_h
+        let cell_x: f64 = fl.x
+        let ci: u64 = 0
+        while ci < n_cells {
+            let cell = row.cells[ci].clone()
+            let cw: f64 = widths[ci]
+            track_text(mut reg, cell.font.clone(), cell.text.clone())
+            let res: str = resource_name_for(reg, cell.font.clone())
+            let font_res: str = if res.len() == 0 { "F1".clone() } else { res }
+            if cell.has_bg {
+                c_rg(mut cb, cell.bg.r, cell.bg.g, cell.bg.b)
+                c_re(mut cb, cell_x, row_bottom, cw, row_h)
+                c_f(mut cb)
+            }
+            let lines = cell_lines[ci].clone()
+            let line_index: u64 = 0
+            for line in lines {
+                if line.len() > 0 {
+                    let step_v: f64 = cell.size * lead_f
+                    let baseline: f64 = cell_top - cell.pad - cell.size - line_index.to_f64() * step_v
+                    let tx: f64 = cell_x + cell.pad
+                    layout_draw_text_line(mut cb, font_res.clone(), line.clone(), cell.size, cell.fg, tx, baseline, embed)
+                }
+                line_index = line_index + 1
+            }
+            if cell.border.left {
+                layout_border_line(mut cb, cell.border.color, cell.border.width, cell_x, row_bottom, cell_x, cell_top)
+            }
+            if cell.border.right {
+                layout_border_line(mut cb, cell.border.color, cell.border.width, cell_x + cw, row_bottom, cell_x + cw, cell_top)
+            }
+            if cell.border.top {
+                layout_border_line(mut cb, cell.border.color, cell.border.width, cell_x, cell_top, cell_x + cw, cell_top)
+            }
+            if cell.border.bottom {
+                layout_border_line(mut cb, cell.border.color, cell.border.width, cell_x, row_bottom, cell_x + cw, row_bottom)
+            }
+            cell_x = cell_x + cw
+            ci = ci + 1
+        }
+        fl.y = fl.y - row_h
+        row_index = row_index + 1
+    }
+    fl.pages.push(cb.buf.clone())
+}
+
+pub fn flow_text(mut fl: FlowState, mut reg: FontRegistry, text: str, font: str, size: f64, embed: bool) {
+    let current_page: str = if fl.pages.len() > 0 { fl.pages.pop() ?? "".clone() } else { "".clone() }
+    let cb: ContentBuilder = ContentBuilder { buf: current_page }
+    track_text(mut reg, font.clone(), text.clone())
+    let res: str = resource_name_for(reg, font.clone())
+    let font_res: str = if res.len() == 0 { "F1".clone() } else { res }
+    let avail: f64 = fl.right - fl.x
+    let lines = wrap_text(text.clone(), size, avail)
+    let lead_f: f64 = 1.3
+    let step_v: f64 = size * lead_f
+    let black = RGB { r: 0.0, g: 0.0, b: 0.0 }
+    for line in lines {
+        if fl.y - step_v < fl.bottom && cb.buf.len() > 0 {
+            fl.pages.push(cb.buf.clone())
+            cb = new_content()
+            fl.y = fl.top
+        }
+        if line.len() > 0 {
+            let baseline: f64 = fl.y - size
+            layout_draw_text_line(mut cb, font_res.clone(), line.clone(), size, black, fl.x, baseline, embed)
+        }
+        fl.y = fl.y - step_v
+    }
+    fl.pages.push(cb.buf.clone())
+}
+
+pub fn flow_spacer(mut fl: FlowState, h: f64) {
+    fl.y = fl.y - h
+    if fl.y < fl.bottom {
+        fl.pages.push("".clone())
+        fl.y = fl.top
+    }
+}
+
+pub fn add_watermark(content: str, text: str, font_name: str, page_w: f64, page_h: f64) -> str {
+    watermark_with(content, text, font_name, page_w, page_h, false)
+}
+
+pub fn add_watermark_embed(content: str, text: str, font_name: str, page_w: f64, page_h: f64, embed: bool) -> str {
+    watermark_with(content, text, font_name, page_w, page_h, embed)
+}
+
+priv fn watermark_with(content: str, text: str, font_name: str, page_w: f64, page_h: f64, embed: bool) -> str {
+    let fname: str = if font_name.len() == 0 { "F1".clone() } else { font_name.clone() }
+    let cb = new_content()
+    c_artifact_top(mut cb)
+    c_q(mut cb)
+    let gray_v: f64 = 0.85
+    c_rg(mut cb, gray_v, gray_v, gray_v)
+    c_RG(mut cb, gray_v, gray_v, gray_v)
+    c_bt(mut cb)
+    c_tf(mut cb, fname.clone(), 74.0)
+    let cos_v: f64 = 0.71
+    let neg_v: f64 = 0.0 - cos_v
+    let fx_v: f64 = 0.2
+    let fy_v: f64 = 0.3
+    let tx_v: f64 = page_w * fx_v
+    let ty_v: f64 = page_h * fy_v
+    c_tm(mut cb, cos_v, cos_v, neg_v, cos_v, tx_v, ty_v)
+    if embed {
+        c_tj_cid(mut cb, text.clone())
+    } else {
+        c_tj(mut cb, text.clone())
+    }
+    c_et(mut cb)
+    c_Q(mut cb)
+    c_emc(mut cb)
+    let head = cb.buf.clone()
+    head.push(content.clone())
+    head
+}
+
+pub fn finish_flow_pages(mut fl: FlowState, mut reg: FontRegistry, footer: str, embed: bool) -> Vec<str> {
+    if fl.pages.len() > 1 {
+        let last_len: u64 = fl.pages[fl.pages.len() - 1].len()
+        if last_len == 0 {
+            let dropped_page = fl.pages.pop() ?? "".clone()
+            if dropped_page.len() > 0 {
+                fl.pages.push(dropped_page.clone())
+            }
+        }
+    }
+    let total: u64 = fl.pages.len()
+    let out: Vec<str> = []
+    let res: str = resource_name_for(reg, "Helvetica".clone())
+    let font_res: str = if res.len() == 0 { "F1".clone() } else { res }
+    let eight_f: f64 = 8.0
+    let two_f: f64 = 2.0
+    let footer_y: f64 = 24.0
+    let gray_rgb = RGB { r: 0.5, g: 0.5, b: 0.5 }
+    let page_i: u64 = 0
+    while page_i < total {
+        let page = fl.pages[page_i].clone()
+        let cb = ContentBuilder { buf: page }
+        if footer.len() > 0 {
+            track_text(mut reg, "Helvetica".clone(), footer.clone())
+            let fw: f64 = text_width(footer.clone(), eight_f)
+            let center_x: f64 = (fl.x + fl.right) / two_f
+            let fx0: f64 = center_x - fw / two_f
+            layout_draw_text_line(mut cb, font_res.clone(), footer.clone(), eight_f, gray_rgb, fx0, footer_y, embed)
+        }
+        let page_num: u64 = page_i + 1
+        let page_str = "Page ${page_num} of ${total}"
+        track_text(mut reg, "Helvetica".clone(), page_str.clone())
+        let pw: f64 = text_width(page_str.clone(), eight_f)
+        let px0: f64 = fl.right - pw
+        layout_draw_text_line(mut cb, font_res.clone(), page_str.clone(), eight_f, gray_rgb, px0, footer_y, embed)
+        out.push(cb.buf.clone())
+        page_i = page_i + 1
+    }
+    fl.pages = out.clone()
+    out
+}
+
+test "layout_text_width" {
+    let w = text_width("hello".clone(), 10.0)
+    assert w > 25.9 && w < 26.1
+    let ascii_w = text_width("hello".clone(), 10.0)
+    let unicode_w = text_width("héllo".clone(), 10.0)
+    assert unicode_w == ascii_w
+    assert text_width("".clone(), 10.0) == 0.0
+}
+
+test "layout_wrap_text" {
+    let fitted = wrap_text("hello world".clone(), 10.0, 1000.0)
+    assert fitted.len() == 1
+    assert fitted[0].clone() == "hello world"
+    let wrapped = wrap_text("hello world foo".clone(), 10.0, 60.0)
+    assert wrapped.len() == 2
+    assert wrapped[0].clone() == "hello world"
+    assert wrapped[1].clone() == "foo"
+    let long_word = wrap_text("abcdefgh".clone(), 10.0, 20.0)
+    assert long_word.len() == 3
+    assert long_word[0].clone() == "abc"
+    assert long_word[1].clone() == "def"
+    assert long_word[2].clone() == "gh"
+    let empty_fit = wrap_text("".clone(), 10.0, 100.0)
+    assert empty_fit.len() == 1
+    assert empty_fit[0].len() == 0
+}
+
+test "layout_parse_props" {
+    let p = parse_props("Helvetica:12:110:center:1:0:1:0".clone())
+    assert p.font.clone() == "Helvetica"
+    assert p.size == 12.0
+    assert p.bold == true
+    assert p.italic == true
+    assert p.align == ALIGN_CENTER
+    assert p.bl == true
+    assert p.br == false
+    assert p.bt == true
+    assert p.bb == false
+    let words = parse_props("Times:9:bold italic:right:0:0:0:0".clone())
+    assert words.font.clone() == "Times"
+    assert words.size == 9.0
+    assert words.bold == true
+    assert words.italic == true
+    assert words.align == ALIGN_RIGHT
+    assert words.bl == false
+    assert words.bb == false
+    let bad = parse_props("".clone())
+    assert bad.font.clone() == "Helvetica"
+    assert bad.size == 10.0
+    assert bad.bold == false
+    assert bad.italic == false
+    assert bad.align == ALIGN_LEFT
+    assert bad.bl == true
+    assert bad.br == true
+    assert bad.bt == true
+    assert bad.bb == true
+    let garbage = parse_props("garbage".clone())
+    assert garbage.font.clone() == "Helvetica"
+    assert garbage.size == 10.0
+    let bad_size = parse_props("Helvetica:abc:000:left:1:1:1:1".clone())
+    assert bad_size.size == 10.0
+    assert bad_size.bl == true
+}
+
+test "layout_flow_table" {
+    let fl = new_flow(595.28, 841.89, 36.0, 559.28, 805.89, 36.0)
+    let reg = new_registry()
+    let black = RGB { r: 0.0, g: 0.0, b: 0.0 }
+    let white = RGB { r: 1.0, g: 1.0, b: 1.0 }
+    let cell1 = styled_cell("Hello".clone(), "Helvetica".clone(), 10.0, black, white, true, 100.0, 20.0)
+    let cell2 = styled_cell("World".clone(), "Helvetica".clone(), 10.0, black, white, true, 100.0, 20.0)
+    let tbl = TableLayout { rows: [Row { cells: [cell1, cell2], height: 20.0 }] }
+    flow_table(mut fl, mut reg, tbl, false)
+    assert fl.pages.len() == 1
+    let page = fl.pages[0].clone()
+    assert page.contains("Tf")
+    assert page.contains("Tj")
+    assert page.contains(" re")
+    assert page.contains("Hello")
+    assert page.contains("World")
+}
+
+test "layout_flow_table_multipage" {
+    let fl = new_flow(200.0, 200.0, 10.0, 190.0, 190.0, 10.0)
+    let reg = new_registry()
+    let black = RGB { r: 0.0, g: 0.0, b: 0.0 }
+    let white = RGB { r: 1.0, g: 1.0, b: 1.0 }
+    let rows: Vec<Row> = []
+    let ri: u64 = 0
+    while ri < 4 {
+        let cell = styled_cell("Row".clone(), "Helvetica".clone(), 10.0, black, white, true, 180.0, 60.0)
+        rows.push(Row { cells: [cell], height: 60.0 })
+        ri = ri + 1
+    }
+    let tbl = TableLayout { rows: rows }
+    flow_table(mut fl, mut reg, tbl, false)
+    assert fl.pages.len() == 2
+    assert fl.pages[1].clone().contains("Tj")
+    assert fl.pages[1].clone().contains("Row")
+}
+
+test "layout_flow_text" {
+    let fl = new_flow(595.28, 841.89, 36.0, 559.28, 805.89, 36.0)
+    let reg = new_registry()
+    flow_text(mut fl, mut reg, "Alpha beta gamma delta".clone(), "Helvetica".clone(), 10.0, false)
+    assert fl.pages.len() == 1
+    assert fl.pages[0].clone().contains("Alpha")
+    assert fl.pages[0].clone().contains("Tf")
+}
+
+test "layout_finish_flow_pages" {
+    let fl = new_flow(200.0, 200.0, 10.0, 190.0, 190.0, 10.0)
+    let reg = new_registry()
+    let black = RGB { r: 0.0, g: 0.0, b: 0.0 }
+    let white = RGB { r: 1.0, g: 1.0, b: 1.0 }
+    let rows: Vec<Row> = []
+    let ri: u64 = 0
+    while ri < 4 {
+        let cell = styled_cell("Row".clone(), "Helvetica".clone(), 10.0, black, white, true, 180.0, 60.0)
+        rows.push(Row { cells: [cell], height: 60.0 })
+        ri = ri + 1
+    }
+    let tbl = TableLayout { rows: rows }
+    flow_table(mut fl, mut reg, tbl, false)
+    let pages = finish_flow_pages(mut fl, mut reg, "FooterTextTest".clone(), false)
+    assert pages.len() == 2
+    assert pages[0].clone().contains("Page 1 of 2")
+    assert pages[1].clone().contains("Page 2 of 2")
+    assert pages[0].clone().contains("FooterTextTest")
+    let fl2 = new_flow(200.0, 200.0, 10.0, 190.0, 190.0, 10.0)
+    let reg2 = new_registry()
+    flow_spacer(mut fl2, 1000.0)
+    assert fl2.pages.len() == 2
+    let pages2 = finish_flow_pages(mut fl2, mut reg2, "".clone(), false)
+    assert pages2.len() == 1
+    assert pages2[0].clone().contains("Page 1 of 1")
+}
+
+test "layout_watermark" {
+    let out = add_watermark("ORIGINAL".clone(), "DRAFTME".clone(), "F1".clone(), 595.28, 841.89)
+    assert out.contains("Tf")
+    assert out.contains("DRAFTME")
+    assert out.contains("ORIGINAL")
+    assert out.contains("Q")
+}
