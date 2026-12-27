@@ -1,0 +1,7 @@
+/build/
+*.o
+*.a
+/corepdf
+/libcorepdf.a
+corepdf_minimal*.pdf
+corepdf_table.pdf

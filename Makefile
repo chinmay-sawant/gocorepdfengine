@@ -15,7 +15,10 @@ ZERODHA_DIR := sampledata/zerodha
 	bench-help \
 	bench-zerodha bench-zerodha-nocomply bench-zerodha-nocomply-x10 \
 	bench-zerodha-x2 bench-zerodha-x5 bench-zerodha-x10 bench-zerodha-x10-pprof \
-	bench-zerodha-cached bench-zerodha-uncached
+	bench-zerodha-cached bench-zerodha-uncached \
+	bench-blood bench-blood-nocomply bench-c bench-c-nocomply \
+	bench-zerodha-c bench-zerodha-c-nocomply \
+	bench-v bench-v-nocomply bench-zerodha-v bench-zerodha-v-nocomply
 
 help:
 	@echo "gocorepdfengine targets"
@@ -34,6 +37,9 @@ help:
 	@echo "    make bench-zerodha-x5              # 5 runs + CPU/heap pprof"
 	@echo "    make bench-zerodha-x10"
 	@echo "    make bench-zerodha-x10-pprof"
+	@echo "    make bench-blood | bench-blood-nocomply   # Blood port x10 (c/bench_x10.py shape)"
+	@echo "    make bench-c | bench-c-nocomply           # C port x10 (aliases: bench-zerodha-c*)"
+	@echo "    make bench-v | bench-v-nocomply           # V port x10 (aliases: bench-zerodha-v*)"
 	@echo ""
 	@echo "  Overrides: GO_BENCH GOMAXPROCS_BENCH BENCH_ITERATIONS BENCH_WORKERS BENCH_CACHE"
 	@echo "             BENCH_SKIP_WRITE BENCH_WARMUP BENCH_SEED"
@@ -101,6 +107,34 @@ bench-blood-nocomply:
 		BLOOD_CC="$$HOME/.local/opt/llvm-18.1.8/bin/clang" \
 		python3 bench_x10.py --runs $(BLOOD_BENCH_RUNS) --workers $(BLOOD_BENCH_WORKERS) \
 		--total $(BLOOD_BENCH_TOTAL) --mode nocomply --cache cache
+
+# C port bench: cloned Blood harness (48 workers, 5000 mixed ops, 10 runs).
+# Do not run without an explicit benchmark request.
+C_BENCH_TOTAL ?= 5000
+C_BENCH_WORKERS ?= 48
+C_BENCH_RUNS ?= 10
+
+bench-c bench-zerodha-c:
+	cd c && python3 bench_x10.py --runs $(C_BENCH_RUNS) --workers $(C_BENCH_WORKERS) \
+		--total $(C_BENCH_TOTAL) --mode comply --cache cache
+
+bench-c-nocomply bench-zerodha-c-nocomply:
+	cd c && python3 bench_x10.py --runs $(C_BENCH_RUNS) --workers $(C_BENCH_WORKERS) \
+		--total $(C_BENCH_TOTAL) --mode nocomply --cache cache
+
+# V port bench: cloned Blood harness (48 workers, 5000 mixed ops, 10 runs).
+# Do not run without an explicit benchmark request.
+V_BENCH_TOTAL ?= 5000
+V_BENCH_WORKERS ?= 48
+V_BENCH_RUNS ?= 10
+
+bench-v bench-zerodha-v:
+	cd v && python3 bench_x10.py --runs $(V_BENCH_RUNS) --workers $(V_BENCH_WORKERS) \
+		--total $(V_BENCH_TOTAL) --mode comply --cache cache
+
+bench-v-nocomply bench-zerodha-v-nocomply:
+	cd v && python3 bench_x10.py --runs $(V_BENCH_RUNS) --workers $(V_BENCH_WORKERS) \
+		--total $(V_BENCH_TOTAL) --mode nocomply --cache cache
 
 bench-zerodha-cached:
 	@$(MAKE) bench-zerodha BENCH_CACHE=1

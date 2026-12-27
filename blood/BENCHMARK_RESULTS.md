@@ -131,3 +131,14 @@ ops/sec, median 2,888.65 ops/sec, mean 2,920.04 ops/sec, stddev
 127.31 ops/sec. The median is 2.53x the PR #5 baseline mean and 1.23x
 the PR #4 after-CodeHound mean. Session means drift down about 9%
 from first to last consecutive session under sustained load.
+
+## Page-count scaling (2026-12-27, benchpages)
+
+Added `benchpages`/`pdfpages` modes (exact 100/200/300/500-page PDFs,
+identical per-page content across engines; see `bench_pages.py` in
+`blood/`, `c/`, `v/`). Results in `BENCH_PAGES_RESULTS.md`: Blood
+scales linearly (~25-27k pages/sec comply, ~66-70k nocomply, flat
+across sizes). Same-session comparison: C 1.69x Blood (geomean,
+single-threaded deflate enforced), V 1.04x Blood. Total page-sweep
+generation time: Blood 5.3s, V 4.7s, C 2.9s. Comply outputs in all
+three engines pass veraPDF -f 4/-f ua2 (0 failed rules).
