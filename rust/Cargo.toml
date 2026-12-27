@@ -1,0 +1,11 @@
+[package]
+name = "corepdf"
+version = "0.1.0"
+edition = "2021"
+description = "gocorepdfengine PDF engine (PDF 2.0 / PDF/A-4 / PDF/UA-2) in Rust"
+license = "MIT"
+
+[dependencies]
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

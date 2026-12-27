@@ -18,7 +18,8 @@ ZERODHA_DIR := sampledata/zerodha
 	bench-zerodha-cached bench-zerodha-uncached \
 	bench-blood bench-blood-nocomply bench-c bench-c-nocomply \
 	bench-zerodha-c bench-zerodha-c-nocomply \
-	bench-v bench-v-nocomply bench-zerodha-v bench-zerodha-v-nocomply
+	bench-v bench-v-nocomply bench-zerodha-v bench-zerodha-v-nocomply \
+	bench-rust bench-rust-nocomply bench-zerodha-rust bench-zerodha-rust-nocomply
 
 help:
 	@echo "gocorepdfengine targets"
@@ -40,6 +41,7 @@ help:
 	@echo "    make bench-blood | bench-blood-nocomply   # Blood port x10 (c/bench_x10.py shape)"
 	@echo "    make bench-c | bench-c-nocomply           # C port x10 (aliases: bench-zerodha-c*)"
 	@echo "    make bench-v | bench-v-nocomply           # V port x10 (aliases: bench-zerodha-v*)"
+	@echo "    make bench-rust | bench-rust-nocomply     # Rust port x10 (aliases: bench-zerodha-rust*)"
 	@echo ""
 	@echo "  Overrides: GO_BENCH GOMAXPROCS_BENCH BENCH_ITERATIONS BENCH_WORKERS BENCH_CACHE"
 	@echo "             BENCH_SKIP_WRITE BENCH_WARMUP BENCH_SEED"
@@ -135,6 +137,20 @@ bench-v bench-zerodha-v:
 bench-v-nocomply bench-zerodha-v-nocomply:
 	cd v && python3 bench_x10.py --runs $(V_BENCH_RUNS) --workers $(V_BENCH_WORKERS) \
 		--total $(V_BENCH_TOTAL) --mode nocomply --cache cache
+
+# Rust port bench: cloned Blood harness (48 workers, 5000 mixed ops, 10 runs).
+# Do not run without an explicit benchmark request.
+RUST_BENCH_TOTAL ?= 5000
+RUST_BENCH_WORKERS ?= 48
+RUST_BENCH_RUNS ?= 10
+
+bench-rust bench-zerodha-rust:
+	cd rust && python3 bench_x10.py --runs $(RUST_BENCH_RUNS) --workers $(RUST_BENCH_WORKERS) \
+		--total $(RUST_BENCH_TOTAL) --mode comply --cache cache
+
+bench-rust-nocomply bench-zerodha-rust-nocomply:
+	cd rust && python3 bench_x10.py --runs $(RUST_BENCH_RUNS) --workers $(RUST_BENCH_WORKERS) \
+		--total $(RUST_BENCH_TOTAL) --mode nocomply --cache cache
 
 bench-zerodha-cached:
 	@$(MAKE) bench-zerodha BENCH_CACHE=1
