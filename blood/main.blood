@@ -103,6 +103,26 @@ priv fn run_bench(tier_arg: str, iterations: u64, cache: bool, compliant: bool) 
     0
 }
 
+priv fn run_benchpages(pages: u64, iterations: u64, compliant: bool) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let start_ns = std.perf.now_ns()
+    let checksum = bench_pages_generation(pages, iterations, compliant)?
+    let elapsed_ns = std.perf.now_ns() - start_ns
+    let total_ms: f64 = elapsed_ns.to_f64() / 1000000.0
+    let ops: f64 = if elapsed_ns > 0 {
+        iterations.to_f64() * 1000000000.0 / elapsed_ns.to_f64()
+    } else {
+        0.0
+    }
+    let comp_s = if compliant { "comply" } else { "nocomply" }
+    std.sys.Stdio.write_out("benchpages pages=${pages} iters=${iterations} total_ms=${total_ms} ops_per_sec=${ops} checksum=${checksum} ${comp_s}\n")?
+    0
+}
+
+priv fn run_pdfpages(pages: u64, out: str, compliant: bool) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let pdf = generate_pages_pdf(pages, compliant)?
+    write_pdf(out, pdf, true)?
+}
+
 priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Overflow } {
     if args.len() == 0 {
         run_minimal("corepdf_minimal.pdf", false)?
@@ -117,6 +137,19 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sy
         let out = arg_or(args, 2, "-")
         let compliant = if args.len() > 3 { args[3] != "nocomply" } else { true }
         run_pdf(tier, out, compliant)?
+    } else if args[0] == "benchpages" {
+        let pages_s = arg_or(args, 1, "100")
+        let pages = std.num.parse_u64(pages_s)?
+        let iters_s = arg_or(args, 2, "5")
+        let iterations = std.num.parse_u64(iters_s)?
+        let compliant = if args.len() > 3 { args[3] != "nocomply" } else { true }
+        run_benchpages(pages, iterations, compliant)?
+    } else if args[0] == "pdfpages" {
+        let pages_s = arg_or(args, 1, "100")
+        let pages = std.num.parse_u64(pages_s)?
+        let out = arg_or(args, 2, "-")
+        let compliant = if args.len() > 3 { args[3] != "nocomply" } else { true }
+        run_pdfpages(pages, out, compliant)?
     } else if args[0] == "bench" {
         let tier = arg_or(args, 1, "all")
         let iters_s = arg_or(args, 2, "5")

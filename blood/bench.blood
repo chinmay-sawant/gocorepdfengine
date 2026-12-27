@@ -106,3 +106,177 @@ test "bench_tier" {
     assert tier_cached_seed("active") == 43
     assert tier_cached_seed("hft") == 44
 }
+
+// ---- Page-count scaling benchmark (benchpages) ----
+// Generates PDFs with exactly `pages` pages of identical content in
+// every engine: header band, "Page i of N" title, 12 deterministic
+// rows. Compliant mode mirrors render_note_reg assembly (embedded
+// fonts, one P StructElem per page with MCID 0, XMP pdfa+pdfua,
+// OutputIntent + ICC colorspaces); nocomply is plain PDF 2.0.
+
+priv fn bench_draw_line(mut cb: ContentBuilder, mut reg: FontRegistry, font_res: str, embed: bool, text: str, size: f64, x: f64, y: f64, r: f64, g: f64, b: f64) {
+    if embed {
+        track_text(mut reg, "Helvetica".clone(), text.clone())
+    }
+    c_rg(mut cb, r, g, b)
+    c_bt(mut cb)
+    c_tf(mut cb, font_res.clone(), size)
+    c_td(mut cb, x, y)
+    if embed {
+        c_tj_cid(mut cb, text.clone())
+    } else {
+        c_tj(mut cb, text.clone())
+    }
+    c_et(mut cb)
+}
+
+priv fn build_bench_page(mut cb: ContentBuilder, mut reg: FontRegistry, page_no: u64, n_pages: u64, embed: bool, font_res: str) {
+    c_q(mut cb)
+    c_rg(mut cb, 33.0 / 255.0, 97.0 / 255.0, 140.0 / 255.0)
+    c_re(mut cb, 36.0, 770.0, 523.0, 36.0)
+    c_f(mut cb)
+    let title = "Page ${page_no} of ${n_pages}"
+    bench_draw_line(mut cb, mut reg, font_res.clone(), embed, title.clone(), 14.0, 48.0, 782.0, 1.0, 1.0, 1.0)
+    for row in 0..12u64 {
+        let line = "Row ${row + 1u64} RELIANCE 10 2500.00"
+        let y: f64 = 720.0 - row.to_f64() * 24.0
+        if row % 2u64 == 0u64 {
+            bench_draw_line(mut cb, mut reg, font_res.clone(), embed, line.clone(), 10.0, 48.0, y, 39.0 / 255.0, 174.0 / 255.0, 96.0 / 255.0)
+        } else {
+            bench_draw_line(mut cb, mut reg, font_res.clone(), embed, line.clone(), 10.0, 48.0, y, 231.0 / 255.0, 76.0 / 255.0, 60.0 / 255.0)
+        }
+    }
+    c_Q(mut cb)
+}
+
+priv fn pages_pdf_reg(pages: u64, compliant: bool, mut reg: FontRegistry) -> Vec<u8> needs { std.sys.Clock } fails { std.Malformed } {
+    let mode: u64 = if compliant {
+        MODE_PDF20 | MODE_PDFA4 | MODE_PDFUA2 | MODE_EMBED_FONTS
+    } else {
+        MODE_PDF20
+    }
+    let embed = (mode & MODE_EMBED_FONTS) != 0u64
+    let d = new_doc(mode)
+    let res = resource_name_for(reg, "Helvetica".clone())
+    let font_res = if res.len() > 0u64 { res } else { "F1".clone() }
+    let contents: Vec<str> = []
+    for pi in 0..pages {
+        let cb = new_content()
+        build_bench_page(mut cb, mut reg, pi + 1u64, pages, embed, font_res.clone())
+        contents.push(cb.buf.clone())
+    }
+    if embed {
+        ensure_ascii(mut reg, "Helvetica".clone())
+        ensure_ascii(mut reg, "Helvetica-Bold".clone())
+    }
+    let fonts = emit_fonts(mut d, mut reg, mode)
+    let m = new_struct_manager(compliant, mut d)
+    if compliant {
+        let p_ids: Vec<u64> = []
+        for pi in 0..pages {
+            let p_elem = new_elem("P".clone(), m.doc_id)
+            p_elem.mcids.push(0)
+            p_elem.page_index = pi.to_i64()
+            p_ids.push(add_element(mut m, mut d, p_elem))
+        }
+        let doc_elem = new_elem("Document".clone(), m.root_id)
+        doc_elem.kid_refs = p_ids.clone()
+        add_element(mut m, mut d, doc_elem)
+    }
+    let meta_id: u64 = 0
+    let srgb_id: u64 = 0
+    let gray_id: u64 = 0
+    let oi_id: u64 = 0
+    if compliant {
+        let cfg = XmpCfg {
+            title: "Page Benchmark".clone(),
+            author: "".clone(),
+            subject: "".clone(),
+            keywords: "".clone(),
+            creator: "gocorepdfengine (blood)".clone(),
+            producer: "gocorepdfengine (blood)".clone(),
+            pdfa: true,
+            pdfua: true,
+            date: now_iso8601(),
+            document_id: uuid_from(1),
+            instance_id: uuid_from(2)
+        }
+        meta_id = add_xmp_obj(mut d, cfg)
+        srgb_id = add_srgb_obj(mut d)
+        gray_id = add_gray_obj(mut d)
+        oi_id = add_output_intent_obj(mut d, srgb_id)
+    }
+    let sobjs = build_structure_objects(m)
+    for si in 0..sobjs.len() {
+        d.objects.push(sobjs[si].clone())
+    }
+    let catalog_extra = "".clone()
+    if compliant {
+        catalog_extra.push(output_intents_entry(oi_id))
+    }
+    catalog_extra.push(catalog_ua_extra(m))
+    if compliant {
+        catalog_extra.push("/Metadata ${meta_id} 0 R ")
+    }
+    let specs: Vec<PageSpec> = []
+    for i in 0..contents.len() {
+        let spec = new_page_spec(595.28, 841.89)
+        let content = "".clone()
+        if compliant {
+            content.push("/P << /MCID 0 >> BDC\n")
+        }
+        content.push(contents[i].clone())
+        if compliant {
+            content.push("EMC\n")
+        }
+        spec.content = content
+        spec.fonts = font_res_vec_clone(fonts)
+        spec.tabs_s = compliant
+        if compliant {
+            spec.colorspace_extra = page_colorspace_extra(srgb_id, gray_id)
+            spec.struct_parents = page_struct_parents(i)
+        }
+        specs.push(move spec)
+    }
+    finish_pdf(mut d, FinishOpts { mode: mode, title: "Page Benchmark".clone(), author: "".clone(), lang: "en-US".clone() }, specs, catalog_extra)
+}
+
+// generate_pages_pdf renders one exactly-`pages`-page PDF with a fresh registry.
+pub fn generate_pages_pdf(pages: u64, compliant: bool) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    if pages == 0u64 {
+        fail std.Malformed { at: 0 }
+    }
+    let reg = new_registry()
+    let logicals: Vec<str> = ["Helvetica".clone(), "Helvetica-Bold".clone()]
+    for li in 0..logicals.len() {
+        let logical = logicals[li].clone()
+        let _idx = try { register_standard(mut reg, logical.clone())? } catch { std.sys.IoError { .. } => 0, std.Malformed { .. } => 0 }
+    }
+    pages_pdf_reg(pages, compliant, mut reg)?
+}
+
+// bench_pages_generation renders the page-count PDF `iterations` times
+// with one reused registry (register once, clear_used per iteration,
+// exactly like bench_generation cache mode) and returns the summed
+// checksum. Zero iterations returns 0 at once.
+pub fn bench_pages_generation(pages: u64, iterations: u64, compliant: bool) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    if pages == 0u64 {
+        fail std.Malformed { at: 0 }
+    }
+    if iterations == 0u64 {
+        return 0
+    }
+    let reg = new_registry()
+    let logicals: Vec<str> = ["Helvetica".clone(), "Helvetica-Bold".clone()]
+    for li in 0..logicals.len() {
+        let logical = logicals[li].clone()
+        let _idx = try { register_standard(mut reg, logical.clone())? } catch { std.sys.IoError { .. } => 0, std.Malformed { .. } => 0 }
+    }
+    let checksum: u64 = 0
+    for _i in 0..iterations {
+        clear_used(mut reg)
+        let pdf = pages_pdf_reg(pages, compliant, mut reg)?
+        checksum = checksum + checksum_bytes(pdf)
+    }
+    checksum
+}
